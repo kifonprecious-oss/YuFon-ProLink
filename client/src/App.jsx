@@ -8,18 +8,18 @@ import ProtectedRoute from './components/ProtectedRoute';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
-import ServicesPage from './pages/ServicesPage';         
-import FindJobsPage from './pages/FindJobsPage';        
-import MyJobsPage from './pages/MyJobsPage';            
+import ServicesPage from './pages/ServicesPage';
+import FindJobsPage from './pages/FindJobsPage';
+import MyJobsPage from './pages/MyJobsPage';
 import DashboardPage from './pages/DashboardPage';
 import ProfileSetupPage from './pages/ProfileSetupPage';
-import ProfilePage from './pages/ProfilePage';          
-import PostRequestPage from './pages/PostRequestPage';   
-import ChatPage from './pages/ChatPage';                
-import ContractPage from './pages/ContractPage';        
+import ProfilePage from './pages/ProfilePage';
+import PostRequestPage from './pages/PostRequestPage';
+import ChatPage from './pages/ChatPage';
+import ContractPage from './pages/ContractPage';
 import ProfileDetailPage from './pages/ProfileDetailPage';
 import AdminPanelPage from './pages/AdminPanelPage';
-import NotificationsPage from './pages/NotificationsPage'; // <-- Added NotificationsPage import
+import NotificationsPage from './pages/NotificationsPage';
 
 export default function App() {
   return (
@@ -33,30 +33,34 @@ export default function App() {
               <Route path="/" element={<LandingPage />} />
               <Route path="/login" element={<LoginPage />} />
               <Route path="/register" element={<RegisterPage />} />
-              
+
               {/* Protected Routes (Locked: requires valid login session) */}
               <Route element={<ProtectedRoute />}>
                 {/* Core & Dashboard */}
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/profile-setup" element={<ProfileSetupPage />} />
-                <Route path="/profile" element={<ProfilePage />} />             
-                <Route path="/profile/:id" element={<ProfileDetailPage />} />      
-                <Route path="/notifications" element={<NotificationsPage />} /> {/* <-- Updated to NotificationsPage */}
+                <Route path="/profile" element={<ProfilePage />} />
+                <Route path="/profile/:id" element={<ProfileDetailPage />} />
+                <Route path="/notifications" element={<NotificationsPage />} />
 
                 {/* Client & Pro Routes */}
                 <Route path="/services" element={<ServicesPage />} />
-                <Route path="/find-jobs" element={<FindJobsPage />} />          
-                <Route path="/post-request" element={<PostRequestPage />} />  
+                <Route path="/find-jobs" element={<FindJobsPage />} />
+                <Route path="/post-request" element={<PostRequestPage />} />
                 <Route path="/my-jobs" element={<MyJobsPage />} />
-                <Route path="/proposals" element={<MyJobsPage />} />          
-                <Route path="/payments" element={<MyJobsPage />} />          
-                <Route path="/earnings" element={<MyJobsPage />} />          
-                <Route path="/reviews" element={<DashboardPage />} />        
+                <Route path="/proposals" element={<MyJobsPage />} />
+                <Route path="/payments" element={<MyJobsPage />} />
+                <Route path="/earnings" element={<MyJobsPage />} />
+                <Route path="/reviews" element={<DashboardPage />} />
 
                 {/* Shared / Common Routes */}
                 <Route path="/projects" element={<ContractPage />} />
+                <Route path="/contract" element={<ContractPage />} />
+                <Route path="/contract/:professionalId" element={<ContractPage />} />
                 <Route path="/messages" element={<ChatPage />} />
-                
+                <Route path="/chat" element={<ChatPage />} />
+                <Route path="/chat/:userId" element={<ChatPage />} />
+
                 {/* Admin Panel */}
                 <Route path="/admin" element={<AdminPanelPage />} />
               </Route>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldCheck, MapPin, Briefcase, Award, ExternalLink, MessageSquare, FileText, User } from 'lucide-react';
+import { ShieldCheck, MapPin, Briefcase, Award, MessageSquare, FileText, User } from 'lucide-react';
 import { Link, useParams } from 'react-router-dom';
 import { useLanguage } from '../context/LanguageContext';
 import Footer from '../components/Footer';
@@ -13,6 +13,7 @@ export default function ProfileDetailPage() {
 
   useEffect(() => {
     const fetchProfile = async () => {
+      setLoading(true);
       try {
         const endpoint = id ? `${API_BASE_URL}/api/users/${id}` : `${API_BASE_URL}/api/profile`;
         const res = await fetch(endpoint);
@@ -49,11 +50,12 @@ export default function ProfileDetailPage() {
   }
 
   const prof = professional || {};
+  const targetUserId = prof._id || prof.id || id || '';
 
   return (
     <div className="flex flex-col flex-grow bg-[#0A0D14] text-slate-100 justify-between min-h-screen">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full space-y-8 z-20">
-        
+
         {/* Profile Header Card */}
         <div className="bg-[#111622]/80 border border-slate-800 p-6 sm:p-8 rounded-3xl shadow-2xl flex flex-col md:flex-row justify-between items-start md:items-center gap-6 backdrop-blur-md">
           <div className="flex items-center gap-5">
@@ -80,14 +82,16 @@ export default function ProfileDetailPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
-            <Link 
-              to="/chat" 
+            <Link
+              to={targetUserId ? `/chat/${targetUserId}` : '/chat'}
+              state={{ recipient: prof, recipientId: targetUserId }}
               className="bg-[#0A0D14] hover:bg-slate-800 text-emerald-300 border border-slate-700 font-bold px-5 py-3 rounded-2xl text-xs transition flex items-center justify-center gap-2 shadow-md"
             >
               <MessageSquare className="h-4 w-4 text-emerald-400" /> {lang === 'fr' ? 'Envoyer un Message' : 'Send Message'}
             </Link>
-            <Link 
-              to="/contract" 
+            <Link
+              to={targetUserId ? `/contract/${targetUserId}` : '/contract'}
+              state={{ professional: prof, professionalId: targetUserId }}
               className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-3 rounded-2xl text-xs transition flex items-center justify-center gap-2 shadow-lg"
             >
               <FileText className="h-4 w-4" /> {lang === 'fr' ? 'Engager / Contrat' : 'Hire / Contract'}
@@ -97,7 +101,7 @@ export default function ProfileDetailPage() {
 
         {/* Grid Content */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          
+
           {/* Left Column: Bio & Portfolio */}
           <div className="lg:col-span-2 space-y-8">
             {/* About Section */}
