@@ -106,9 +106,11 @@ const reviewSchema = new mongoose.Schema({
 });
 
 const messageSchema = new mongoose.Schema({
-  contractId: { type: String, required: true }, // Ties message specifically to a contract room
-  senderId: { type: String, required: true },
-  senderName: { type: String, required: true },
+  contractId: { type: String }, // Optional when sending direct messages
+  recipientId: { type: String },
+  sender: { type: String, default: 'client' },
+  senderId: { type: String },
+  senderName: { type: String },
   text: { type: String, required: true },
   timestamp: { type: Date, default: Date.now }
 });
@@ -214,8 +216,44 @@ app.post('/api/register', async (req, res) => {
 // 2. Get All Professionals
 app.get('/api/professionals', async (req, res) => {
   try {
-    const professionals = await User.find({ role: 'professional', isApproved: true });
+    const professionals = await User.find({ role: 'professional', isApproved: true }).select('-password');
     res.json(professionals);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 2b. Get Single User / Professional by ID (for ProfileDetailPage)
+app.get('/api/users/:id', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid user ID format' });
+    }
+    const user = await User.findById(req.params.id).select('-password');
+    if (!user) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+    res.json(user);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 2c. Get Profile (query ?userId=... or first matching user)
+app.get('/api/profile', async (req, res) => {
+  try {
+    const { userId } = req.query;
+    if (userId) {
+      if (!mongoose.Types.ObjectId.isValid(userId)) {
+        return res.status(400).json({ error: 'Invalid user ID format' });
+      }
+      const user = await User.findById(userId).select('-password');
+      if (!user) return res.status(404).json({ error: 'User not found' });
+      return res.json(user);
+    }
+    const user = await User.findOne().select('-password');
+    if (!user) return res.status(404).json({ error: 'Profile not found' });
+    res.json(user);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -327,7 +365,6 @@ app.put('/api/contracts/:id/fund-escrow', async (req, res) => {
 
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
-    // Notify Professional in Real-Time via Socket.io
     const notif = new Notification({
       userId: contract.professionalId,
       title: 'Escrow Funded!',
@@ -356,7 +393,6 @@ app.put('/api/contracts/:id/release-escrow', async (req, res) => {
 
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
-    // Notify Professional of Payout
     const notif = new Notification({
       userId: contract.professionalId,
       title: 'Funds Released!',
@@ -419,7 +455,6 @@ app.put('/api/admin/contracts/:id/resolve', async (req, res) => {
 
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
-    // Notify both Client and Professional
     const clientNotif = new Notification({
       userId: contract.clientId,
       title: 'Dispute Resolved',
@@ -684,7 +719,23 @@ app.put('/api/users/profile/:id', upload.fields([
   }
 });
 
-// 13. Fetch Contract-Specific Chat Message History
+// 13a. Fetch Direct Chat Messages by ?recipient=...
+app.get('/api/messages', async (req, res) => {
+  try {
+    const { recipient } = req.query;
+    if (!recipient) {
+      return res.status(400).json({ error: 'Recipient query parameter is required' });
+    }
+    const messages = await Message.find({
+      $or: [{ recipientId: recipient }, { contractId: recipient }]
+    }).sort({ timestamp: 1 });
+    res.json(messages);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 13b. Fetch Contract-Specific Chat Message History
 app.get('/api/messages/:contractId', async (req, res) => {
   try {
     const messages = await Message.find({ contractId: req.params.contractId }).sort({ timestamp: 1 });
@@ -729,6 +780,25 @@ app.put('/api/admin/users/:id/status', async (req, res) => {
 
 io.on('connection', (socket) => {
   console.log(`User connected via WebSocket: ${socket.id}`);
+
+  // Direct chat messages from ChatPage.jsx
+  socket.on('send_message', async (data) => {
+    try {
+      const { sender, senderId, senderName, recipient, text, timestamp } = data;
+      const newMessage = new Message({
+        recipientId: recipient,
+        sender: sender || 'client',
+        senderId,
+        senderName,
+        text,
+        timestamp: timestamp || new Date()
+      });
+      await newMessage.save();
+      io.emit('receive_message', newMessage);
+    } catch (err) {
+      console.error('Error saving direct message:', err);
+    }
+  });
 
   // Join a specific contract room
   socket.on('join_contract_room', (contractId) => {
