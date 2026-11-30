@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  Search, MapPin, ShieldCheck, Wrench, ArrowRight, 
-  MessageSquare, Building2, Zap, Droplet, Cog, Cpu, Compass, Layers, DollarSign, Calendar, FileText 
+import {
+  Search, MapPin, ShieldCheck, Wrench, ArrowRight,
+  MessageSquare, Building2, Zap, Droplet, Cog, Cpu, Compass, Layers, DollarSign, Calendar, FileText
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Footer from '../components/Footer';
@@ -15,7 +15,6 @@ export default function FindJobsPage() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  // Categories aligned with service requests
   const categories = [
     { id: 'All', labelEn: 'All Categories', labelFr: 'Toutes les Catégories', icon: Layers },
     { id: 'Construction', labelEn: 'Construction & Renovation', labelFr: 'Construction & Rénovation', icon: Building2 },
@@ -27,29 +26,42 @@ export default function FindJobsPage() {
     { id: 'Engineering', labelEn: 'Civil Engineering', labelFr: 'Génie Civil', icon: Wrench }
   ];
 
-  // Fetch client job postings from backend API and combine with localStorage fallback
   useEffect(() => {
     const fetchJobs = async () => {
       try {
         const response = await fetch(`${API_BASE_URL}/api/requests`);
-        const backendJobs = response.ok ? await response.json() : [];
+        let backendJobs = [];
 
-        // Also retrieve locally cached job posts
-        const localJobs = JSON.parse(localStorage.getItem('clientRequests')) || [];
-
-        // Merge both arrays and remove duplicates based on _id
-        const allJobsMap = new Map();
-        [...(Array.isArray(backendJobs) ? backendJobs : []), ...localJobs].forEach(job => {
-          if (job && (job._id || job.id)) {
-            allJobsMap.set(job._id || job.id, job);
+        if (response.ok) {
+          const data = await response.json();
+          if (Array.isArray(data)) {
+            backendJobs = data;
+          } else if (Array.isArray(data?.requests)) {
+            backendJobs = data.requests;
+          } else if (Array.isArray(data?.data)) {
+            backendJobs = data.data;
           }
+        }
+
+        const localJobsRaw = JSON.parse(localStorage.getItem('clientRequests') || '[]');
+        const localJobs = Array.isArray(localJobsRaw) ? localJobsRaw : [];
+
+        const allJobsMap = new Map();
+        [...backendJobs, ...localJobs].forEach((job, idx) => {
+          if (!job) return;
+          const key = job._id || job.id || `job-${idx}-${job.title || job.projectTitle || 'item'}`;
+          allJobsMap.set(key, { ...job, _resolvedId: job._id || job.id || key });
         });
 
         setJobs(Array.from(allJobsMap.values()));
       } catch (err) {
-        console.warn('Backend server offline, loading from local storage cache:', err);
-        const localJobs = JSON.parse(localStorage.getItem('clientRequests')) || [];
-        setJobs(localJobs);
+        console.warn('Backend server unreachable, loading from local storage cache:', err);
+        try {
+          const localJobsRaw = JSON.parse(localStorage.getItem('clientRequests') || '[]');
+          setJobs(Array.isArray(localJobsRaw) ? localJobsRaw : []);
+        } catch {
+          setJobs([]);
+        }
       } finally {
         setLoading(false);
       }
@@ -58,15 +70,27 @@ export default function FindJobsPage() {
     fetchJobs();
   }, []);
 
-  const filteredJobs = jobs.filter(job => {
-    const jobTitle = job.title || job.projectTitle || '';
-    const jobDesc = job.description || '';
-    const jobLoc = job.location || '';
+  const filteredJobs = jobs.filter((job) => {
+    const jobTitle = (job.title || job.projectTitle || '').toLowerCase();
+    const jobDesc = (job.description || '').toLowerCase();
+    const jobLoc = (job.location || '').toLowerCase();
+    const jobCat = (job.category || '').toLowerCase();
+    const query = searchTerm.trim().toLowerCase();
 
-    const matchesSearch = jobTitle.toLowerCase().includes(searchTerm.toLowerCase()) || 
-                          jobDesc.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                          jobLoc.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesCategory = selectedCategory === 'All' || job.category === selectedCategory;
+    const matchesSearch =
+      !query ||
+      jobTitle.includes(query) ||
+      jobDesc.includes(query) ||
+      jobLoc.includes(query) ||
+      jobCat.includes(query);
+
+    const selectedLower = selectedCategory.toLowerCase();
+    const matchesCategory =
+      selectedCategory === 'All' ||
+      jobCat === selectedLower ||
+      jobCat.includes(selectedLower) ||
+      selectedLower.includes(jobCat);
+
     return matchesSearch && matchesCategory;
   });
 
@@ -81,19 +105,19 @@ export default function FindJobsPage() {
   return (
     <div className="flex flex-col flex-grow bg-[#0A0D14] text-slate-100 justify-between relative min-h-screen">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 w-full z-20">
-        
+
         {/* Header Section */}
         <div className="text-center max-w-3xl mx-auto mb-10">
           <span className="inline-flex items-center gap-2 bg-[#111622] border border-slate-800 text-emerald-300 text-xs font-semibold px-3.5 py-1.5 rounded-full mb-3 shadow-inner">
-            <ShieldCheck className="h-4 w-4 text-emerald-400" /> 
+            <ShieldCheck className="h-4 w-4 text-emerald-400" />
             {lang === 'fr' ? 'Tableau des Offres et Projets Clients' : 'Verified Client Job Marketplace'}
           </span>
           <h1 className="text-3xl sm:text-4xl font-black tracking-tight text-white">
             {lang === 'fr' ? 'Trouvez des Missions et Postulez' : 'Browse Open Jobs & Contracts'}
           </h1>
           <p className="text-slate-300 text-sm mt-2">
-            {lang === 'fr' 
-              ? 'Parcourez les offres de projets publiées par des clients vérifiés et proposez vos services.' 
+            {lang === 'fr'
+              ? 'Parcourez les offres de projets publiées par des clients vérifiés et proposez vos services.'
               : 'Explore open service requests posted by clients across Cameroon and submit your proposal.'}
           </p>
         </div>
@@ -103,11 +127,11 @@ export default function FindJobsPage() {
           <div className="flex flex-col md:flex-row gap-3">
             <div className="relative flex-grow">
               <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder={lang === 'fr' ? 'Rechercher par titre de mission, description...' : 'Search by job title, description, or location...'} 
+                placeholder={lang === 'fr' ? 'Rechercher par titre de mission, description...' : 'Search by job title, description, or location...'}
                 className="w-full bg-[#0A0D14] border border-slate-700/80 rounded-2xl px-4 py-3 pl-10 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
               />
             </div>
@@ -123,8 +147,8 @@ export default function FindJobsPage() {
                   key={cat.id}
                   onClick={() => setSelectedCategory(cat.id)}
                   className={`flex items-center gap-2 px-4 py-2 rounded-2xl text-xs font-bold whitespace-nowrap transition ${
-                    isSelected 
-                      ? 'bg-emerald-500 text-slate-950 shadow-lg' 
+                    isSelected
+                      ? 'bg-emerald-500 text-slate-950 shadow-lg'
                       : 'bg-[#0A0D14] text-slate-300 border border-slate-800 hover:border-slate-700'
                   }`}
                 >
@@ -145,8 +169,11 @@ export default function FindJobsPage() {
         ) : filteredJobs.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {filteredJobs.map((job) => {
-              const jobId = job._id || job.id;
-              const title = job.title || job.projectTitle;
+              const jobId = job._resolvedId || job._id || job.id;
+              const title = job.title || job.projectTitle || 'Untitled Job';
+              const chatPath = job.clientId
+                ? `/chat/${job.clientId}?proName=${encodeURIComponent(job.clientName || 'Client')}`
+                : `/chat?proName=${encodeURIComponent(job.clientName || 'Client')}`;
 
               return (
                 <div key={jobId} className="bg-[#111622]/60 border border-slate-800 rounded-3xl p-6 shadow-2xl hover:border-emerald-500/50 transition flex flex-col justify-between backdrop-blur-md">
@@ -194,13 +221,13 @@ export default function FindJobsPage() {
 
                     <div className="flex items-center gap-2">
                       <Link
-                        to={`/chat?proName=${encodeURIComponent(job.clientName || 'Client')}`}
+                        to={chatPath}
                         className="bg-[#0A0D14] hover:bg-slate-800 text-emerald-300 border border-slate-700 p-2.5 rounded-2xl transition shadow"
                         title={lang === 'fr' ? 'Contacter le client' : 'Message Client'}
                       >
                         <MessageSquare className="h-4 w-4" />
                       </Link>
-                      <button 
+                      <button
                         onClick={() => handleApplyJob(title)}
                         className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2.5 rounded-2xl text-xs transition shadow-lg flex items-center gap-1.5"
                       >
@@ -223,8 +250,8 @@ export default function FindJobsPage() {
                 ? 'Aucun client n’a encore publié de demande de projet. Soyez le premier à poster une offre !'
                 : 'There are currently no open service requests in the database. When clients post jobs, they will appear right here.'}
             </p>
-            <Link 
-              to="/post-request" 
+            <Link
+              to="/post-request"
               className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-6 py-3 rounded-2xl text-xs transition shadow inline-block"
             >
               {lang === 'fr' ? 'Publier une Offre (Client)' : 'Post a Job Request'}
