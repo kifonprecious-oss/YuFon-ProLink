@@ -719,23 +719,67 @@ app.put('/api/users/profile/:id', upload.fields([
   }
 });
 
-// 13a. Fetch Direct Chat Messages by ?recipient=...
+// 13a. Fetch Conversations List (Inbox) for a User
+app.get('/api/conversations/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const allMsgs = await Message.find({
+      $or: [{ senderId: userId }, { recipientId: userId }]
+    }).sort({ timestamp: -1 });
+
+    const partnersMap = new Map();
+    for (const msg of allMsgs) {
+      const otherId = msg.senderId === userId ? msg.recipientId : msg.senderId;
+      if (!otherId || partnersMap.has(otherId)) continue;
+
+      let otherName = msg.senderId === userId ? 'User' : (msg.senderName || 'User');
+      if (mongoose.Types.ObjectId.isValid(otherId)) {
+        const otherUser = await User.findById(otherId).select('name');
+        if (otherUser?.name) otherName = otherUser.name;
+      }
+
+      partnersMap.set(otherId, {
+        userId: otherId,
+        name: otherName,
+        lastMessage: msg.text,
+        timestamp: msg.timestamp
+      });
+    }
+
+    res.json(Array.from(partnersMap.values()));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 13b. Fetch Direct Chat Messages Between Two Users (or by recipient)
 app.get('/api/messages', async (req, res) => {
   try {
-    const { recipient } = req.query;
+    const { recipient, userId } = req.query;
     if (!recipient) {
       return res.status(400).json({ error: 'Recipient query parameter is required' });
     }
-    const messages = await Message.find({
-      $or: [{ recipientId: recipient }, { contractId: recipient }]
-    }).sort({ timestamp: 1 });
+
+    const query = userId
+      ? {
+          $or: [
+            { senderId: userId, recipientId: recipient },
+            { senderId: recipient, recipientId: userId },
+            { contractId: recipient }
+          ]
+        }
+      : {
+          $or: [{ recipientId: recipient }, { contractId: recipient }]
+        };
+
+    const messages = await Message.find(query).sort({ timestamp: 1 });
     res.json(messages);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// 13b. Fetch Contract-Specific Chat Message History
+// 13c. Fetch Contract-Specific Chat Message History
 app.get('/api/messages/:contractId', async (req, res) => {
   try {
     const messages = await Message.find({ contractId: req.params.contractId }).sort({ timestamp: 1 });
@@ -794,7 +838,9 @@ io.on('connection', (socket) => {
         timestamp: timestamp || new Date()
       });
       await newMessage.save();
-      io.emit('receive_message', newMessage);
+
+      // Broadcast to other connected devices (sender already rendered optimistically)
+      socket.broadcast.emit('receive_message', newMessage);
     } catch (err) {
       console.error('Error saving direct message:', err);
     }

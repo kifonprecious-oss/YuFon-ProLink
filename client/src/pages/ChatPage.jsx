@@ -17,15 +17,26 @@ export default function ChatPage() {
   const location = useLocation();
   const [searchParams] = useSearchParams();
 
+  const storedUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+  const currentUserId = storedUser?._id || storedUser?.id || '';
+  const currentUserName = storedUser?.name || 'User';
+
   const stateRecipient = location.state?.recipient || null;
-  const initialProId = userId || location.state?.recipientId || stateRecipient?._id || stateRecipient?.id || searchParams.get('proId') || null;
+  const initialProId =
+    userId ||
+    location.state?.recipientId ||
+    stateRecipient?._id ||
+    stateRecipient?.id ||
+    searchParams.get('proId') ||
+    null;
   const initialProName =
     stateRecipient?.name ||
     searchParams.get('proName') ||
-    (lang === 'fr' ? 'Professionnel Vérifié' : 'Verified Professional');
+    (lang === 'fr' ? 'Utilisateur Vérifié' : 'Verified User');
 
   const isVerifiedUser = searchParams.get('verified') !== 'false';
 
+  const [conversations, setConversations] = useState([]);
   const [messages, setMessages] = useState([]);
   const [inputText, setInputText] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -33,60 +44,139 @@ export default function ChatPage() {
   const [recipientName, setRecipientName] = useState(initialProName);
   const messagesEndRef = useRef(null);
 
+  // Sync URL/location recipient into activeChat and conversations list
   useEffect(() => {
-    const nextId = userId || location.state?.recipientId || stateRecipient?._id || stateRecipient?.id || searchParams.get('proId') || null;
+    const nextId =
+      userId ||
+      location.state?.recipientId ||
+      stateRecipient?._id ||
+      stateRecipient?.id ||
+      searchParams.get('proId') ||
+      null;
     const nextName =
       stateRecipient?.name ||
       searchParams.get('proName') ||
-      (lang === 'fr' ? 'Professionnel Vérifié' : 'Verified Professional');
+      (lang === 'fr' ? 'Utilisateur Vérifié' : 'Verified User');
 
     if (nextId) {
       setActiveChat(nextId);
+      setRecipientName(nextName);
+      setConversations((prev) => {
+        if (prev.some((c) => c.userId === nextId)) return prev;
+        return [{ userId: nextId, name: nextName, lastMessage: '' }, ...prev];
+      });
     }
-    setRecipientName(nextName);
   }, [userId, location.state, stateRecipient, searchParams, lang]);
+
+  // Fetch user's conversation inbox so the recipient sees incoming chats even from /chat
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    fetch(`${API_BASE_URL}/api/conversations/${currentUserId}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!Array.isArray(data)) return;
+        setConversations((prev) => {
+          const map = new Map();
+          prev.forEach((c) => map.set(c.userId, c));
+          data.forEach((c) => map.set(c.userId, { ...map.get(c.userId), ...c }));
+          return Array.from(map.values());
+        });
+
+        // If user opened /chat with no param, auto-select the most recent conversation
+        if (!activeChat && data.length > 0) {
+          setActiveChat(data[0].userId);
+          setRecipientName(data[0].name);
+        }
+      })
+      .catch((err) => console.error('Failed to fetch conversations:', err));
+  }, [currentUserId]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  // Fetch initial message history from MongoDB using API_BASE_URL only if a specific chat is selected
+  // Fetch two-way message history between currentUserId and activeChat
   useEffect(() => {
     if (!isVerifiedUser || !activeChat) return;
 
-    fetch(`${API_BASE_URL}/api/messages?recipient=${activeChat}`)
-      .then(res => res.json())
-      .then(data => {
+    const query = currentUserId
+      ? `recipient=${encodeURIComponent(activeChat)}&userId=${encodeURIComponent(currentUserId)}`
+      : `recipient=${encodeURIComponent(activeChat)}`;
+
+    fetch(`${API_BASE_URL}/api/messages?${query}`)
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
-          setMessages(data.map(m => ({
-            sender: m.sender === 'client' ? 'client' : 'pro',
-            text: m.text,
-            time: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-          })));
+          setMessages(
+            data.map((m) => ({
+              id: m._id,
+              isMine: currentUserId ? m.senderId === currentUserId : m.sender === 'client',
+              text: m.text,
+              time: new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+            }))
+          );
         } else {
           setMessages([]);
         }
       })
-      .catch(err => {
+      .catch((err) => {
         console.error('Failed to fetch messages:', err);
         setMessages([]);
       });
-  }, [activeChat, isVerifiedUser]);
+  }, [activeChat, currentUserId, isVerifiedUser]);
 
-  // Listen for live WebSocket messages between verified users
+  // Listen for live WebSocket messages addressed to this user
   useEffect(() => {
-    socket.on('receive_message', (newMessage) => {
-      setMessages(prev => [...prev, {
-        sender: newMessage.sender === 'client' ? 'client' : 'pro',
-        text: newMessage.text,
-        time: new Date(newMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      }]);
-    });
+    const handleReceive = (newMessage) => {
+      // Ignore our own messages (already added locally on send)
+      if (currentUserId && newMessage.senderId === currentUserId) return;
 
-    return () => {
-      socket.off('receive_message');
+      // Only accept messages meant for the logged-in user (or active thread)
+      const isForMe = currentUserId && newMessage.recipientId === currentUserId;
+      const isForActiveThread = activeChat && newMessage.senderId === activeChat;
+      if (!isForMe && !isForActiveThread) return;
+
+      const partnerId = newMessage.senderId;
+      const partnerName = newMessage.senderName || (lang === 'fr' ? 'Utilisateur' : 'User');
+
+      // Update left sidebar conversation list in real time
+      if (partnerId) {
+        setConversations((prev) => {
+          const existing = prev.find((c) => c.userId === partnerId);
+          const updated = {
+            userId: partnerId,
+            name: existing?.name || partnerName,
+            lastMessage: newMessage.text
+          };
+          return [updated, ...prev.filter((c) => c.userId !== partnerId)];
+        });
+      }
+
+      // If no chat is open yet on the recipient's screen, open this thread automatically
+      if (!activeChat && partnerId) {
+        setActiveChat(partnerId);
+        setRecipientName(partnerName);
+      }
+
+      if (partnerId === activeChat || !activeChat) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: newMessage._id || Date.now(),
+            isMine: false,
+            text: newMessage.text,
+            time: new Date(newMessage.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          }
+        ]);
+      }
     };
-  }, []);
+
+    socket.on('receive_message', handleReceive);
+    return () => {
+      socket.off('receive_message', handleReceive);
+    };
+  }, [activeChat, currentUserId, lang]);
 
   useEffect(() => {
     scrollToBottom();
@@ -96,23 +186,41 @@ export default function ChatPage() {
     e.preventDefault();
     if (!inputText.trim() || !isVerifiedUser || !activeChat) return;
 
-    const storedUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+    const cleanText = inputText.trim();
+    const now = new Date();
+
     const messageData = {
-      sender: 'client',
-      senderId: storedUser?._id || storedUser?.id || null,
+      sender: storedUser?.role || 'client',
+      senderId: currentUserId || null,
+      senderName: currentUserName,
       recipient: activeChat,
-      text: inputText.trim(),
-      timestamp: new Date()
+      text: cleanText,
+      timestamp: now
     };
 
     socket.emit('send_message', messageData);
-    setMessages(prev => [...prev, {
-      sender: 'client',
-      text: messageData.text,
-      time: new Date(messageData.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    }]);
+
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `local-${now.getTime()}`,
+        isMine: true,
+        text: cleanText,
+        time: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ]);
+
+    setConversations((prev) => {
+      const updated = { userId: activeChat, name: recipientName, lastMessage: cleanText };
+      return [updated, ...prev.filter((c) => c.userId !== activeChat)];
+    });
+
     setInputText('');
   };
+
+  const filteredConversations = conversations.filter((c) =>
+    (c.name || '').toLowerCase().includes(searchQuery.toLowerCase())
+  );
 
   if (!isVerifiedUser) {
     return (
@@ -177,21 +285,34 @@ export default function ChatPage() {
 
             {/* Chat List / Empty State */}
             <div className="flex-grow overflow-y-auto space-y-2">
-              {activeChat ? (
-                <div
-                  onClick={() => setActiveChat(activeChat)}
-                  className="bg-[#111622] border border-emerald-500/40 p-3 rounded-2xl cursor-pointer flex items-center gap-3 shadow"
-                >
-                  <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-xs flex-shrink-0">
-                    {recipientName.charAt(0).toUpperCase()}
-                  </div>
-                  <div className="overflow-hidden">
-                    <h4 className="text-xs font-bold text-white truncate">{recipientName}</h4>
-                    <p className="text-[10px] text-emerald-400 truncate">
-                      {messages.length > 0 ? messages[messages.length - 1].text : (lang === 'fr' ? 'Discussion active' : 'Active conversation')}
-                    </p>
-                  </div>
-                </div>
+              {filteredConversations.length > 0 ? (
+                filteredConversations.map((conv) => {
+                  const isSelected = conv.userId === activeChat;
+                  return (
+                    <div
+                      key={conv.userId}
+                      onClick={() => {
+                        setActiveChat(conv.userId);
+                        setRecipientName(conv.name);
+                      }}
+                      className={`p-3 rounded-2xl cursor-pointer flex items-center gap-3 transition ${
+                        isSelected
+                          ? 'bg-[#111622] border border-emerald-500/40 shadow'
+                          : 'bg-[#0A0D14]/60 border border-slate-800/80 hover:border-slate-700'
+                      }`}
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 font-bold text-xs flex-shrink-0">
+                        {(conv.name || 'U').charAt(0).toUpperCase()}
+                      </div>
+                      <div className="overflow-hidden">
+                        <h4 className="text-xs font-bold text-white truncate">{conv.name}</h4>
+                        <p className="text-[10px] text-emerald-400 truncate">
+                          {conv.lastMessage || (lang === 'fr' ? 'Discussion active' : 'Active conversation')}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })
               ) : (
                 <div className="text-center py-20 text-slate-500 text-xs px-4">
                   <MessageCircle className="h-8 w-8 mx-auto mb-2 text-slate-600" />
@@ -239,23 +360,20 @@ export default function ChatPage() {
                 <div className="bg-[#111622]/40 border border-slate-800 rounded-2xl p-4 flex-grow flex flex-col justify-between mb-4 shadow-inner max-h-[400px] overflow-y-auto">
                   <div className="space-y-4">
                     {messages.length > 0 ? (
-                      messages.map((msg, index) => {
-                        const isClient = msg.sender === 'client';
-                        return (
-                          <div key={index} className={`flex ${isClient ? 'justify-end' : 'justify-start'}`}>
-                            <div className={`max-w-[75%] sm:max-w-md rounded-2xl px-4 py-2.5 shadow-xl ${
-                              isClient
-                                ? 'bg-emerald-500 text-slate-950 rounded-br-none font-semibold text-xs'
-                                : 'bg-[#111622] text-white border border-slate-700/60 rounded-bl-none text-xs'
-                            }`}>
-                              <p className="leading-relaxed">{msg.text}</p>
-                              <span className={`block text-[9px] mt-1 text-right font-medium ${isClient ? 'text-slate-900/80' : 'text-slate-400'}`}>
-                                {msg.time}
-                              </span>
-                            </div>
+                      messages.map((msg, index) => (
+                        <div key={msg.id || index} className={`flex ${msg.isMine ? 'justify-end' : 'justify-start'}`}>
+                          <div className={`max-w-[75%] sm:max-w-md rounded-2xl px-4 py-2.5 shadow-xl ${
+                            msg.isMine
+                              ? 'bg-emerald-500 text-slate-950 rounded-br-none font-semibold text-xs'
+                              : 'bg-[#111622] text-white border border-slate-700/60 rounded-bl-none text-xs'
+                          }`}>
+                            <p className="leading-relaxed">{msg.text}</p>
+                            <span className={`block text-[9px] mt-1 text-right font-medium ${msg.isMine ? 'text-slate-900/80' : 'text-slate-400'}`}>
+                              {msg.time}
+                            </span>
                           </div>
-                        );
-                      })
+                        </div>
+                      ))
                     ) : (
                       <div className="text-center py-16 text-slate-500 text-xs">
                         <MessageSquare className="h-8 w-8 mx-auto mb-2 text-slate-600" />
