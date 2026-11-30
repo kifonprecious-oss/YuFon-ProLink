@@ -1131,4 +1131,204 @@ app.post('/api/profile/update', upload.single('profilePicture'), async (req, res
 });
 
 // 12. Alternative Profile Update Endpoint
-app.put('/api/users/profile/:id', upload.fields(
+app.put('/api/users/profile/:id', upload.fields([
+  { name: 'profilePicture', maxCount: 1 },
+  { name: 'idDocument', maxCount: 1 }
+]), async (req, res) => {
+  try {
+    const { name, dob, location, bio, services } = req.body;
+
+    const servicesArray = typeof services === 'string'
+      ? services.split(',').map(s => s.trim()).filter(Boolean)
+      : services;
+
+    const updateFields = {
+      name: name || undefined,
+      dob,
+      location,
+      bio,
+      services: servicesArray,
+      isProfileComplete: true
+    };
+
+    if (req.files && req.files['profilePicture']) {
+      updateFields.profilePicture = req.files['profilePicture'][0].path;
+    }
+
+    if (req.files && req.files['idDocument']) {
+      updateFields.idDocument = req.files['idDocument'][0].path;
+    }
+
+    const updatedUser = await User.findByIdAndUpdate(
+      req.params.id,
+      updateFields,
+      { new: true }
+    );
+
+    if (!updatedUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.status(200).json({ message: 'Profile updated successfully', user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 13a. Fetch Conversations List (Inbox) for a User
+app.get('/api/conversations/:userId', async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const allMsgs = await Message.find({
+      $or: [{ senderId: userId }, { recipientId: userId }]
+    }).sort({ timestamp: -1 });
+
+    const partnersMap = new Map();
+    for (const msg of allMsgs) {
+      const otherId = msg.senderId === userId ? msg.recipientId : msg.senderId;
+      if (!otherId || partnersMap.has(otherId)) continue;
+
+      let otherName = msg.senderId === userId ? 'User' : (msg.senderName || 'User');
+      if (mongoose.Types.ObjectId.isValid(otherId)) {
+        const otherUser = await User.findById(otherId).select('name');
+        if (otherUser?.name) otherName = otherUser.name;
+      }
+
+      partnersMap.set(otherId, {
+        userId: otherId,
+        name: otherName,
+        lastMessage: msg.text,
+        timestamp: msg.timestamp
+      });
+    }
+
+    res.json(Array.from(partnersMap.values()));
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 13b. Fetch Direct Chat Messages Between Two Users
+app.get('/api/messages', async (req, res) => {
+  try {
+    const { recipient, userId } = req.query;
+    if (!recipient) {
+      return res.status(400).json({ error: 'Recipient query parameter is required' });
+    }
+
+    const query = userId
+      ? {
+          $or: [
+            { senderId: userId, recipientId: recipient },
+            { senderId: recipient, recipientId: userId },
+            { contractId: recipient }
+          ]
+        }
+      : {
+          $or: [{ recipientId: recipient }, { contractId: recipient }]
+        };
+
+    const messages = await Message.find(query).sort({ timestamp: 1 });
+    res.json(messages);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 13c. Fetch Contract-Specific Chat Message History
+app.get('/api/messages/:contractId', async (req, res) => {
+  try {
+    const messages = await Message.find({ contractId: req.params.contractId }).sort({ timestamp: 1 });
+    res.json(messages);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 14. Admin: Get All Users
+app.get('/api/admin/users', async (req, res) => {
+  try {
+    const users = await User.find().select('-password');
+    res.json(users);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// 15. Admin: Approve or Reject User Account
+app.put('/api/admin/users/:id/status', async (req, res) => {
+  try {
+    const { isApproved, verified } = req.body;
+    const updatedUser = await User.findByIdAndUpdate(
+      req.params.id,
+      { isApproved, verified: verified !== undefined ? verified : isApproved },
+      { new: true }
+    ).select('-password');
+
+    if (!updatedUser) {
+      return res.status(404).json({ error: 'User not found' });
+    }
+
+    res.json({ message: `User account ${isApproved ? 'approved' : 'rejected'} successfully`, user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// --- WebSocket Real-Time Contract Chat & Notification Handlers ---
+
+io.on('connection', (socket) => {
+  console.log(`User connected via WebSocket: ${socket.id}`);
+
+  socket.on('send_message', async (data) => {
+    try {
+      const { sender, senderId, senderName, recipient, text, timestamp } = data;
+      const newMessage = new Message({
+        recipientId: recipient,
+        sender: sender || 'client',
+        senderId,
+        senderName,
+        text,
+        timestamp: timestamp || new Date()
+      });
+      await newMessage.save();
+      socket.broadcast.emit('receive_message', newMessage);
+    } catch (err) {
+      console.error('Error saving direct message:', err);
+    }
+  });
+
+  socket.on('join_contract_room', (contractId) => {
+    socket.join(contractId);
+    console.log(`User joined contract room: ${contractId}`);
+  });
+
+  socket.on('send_contract_message', async (data) => {
+    try {
+      const { contractId, senderId, senderName, text } = data;
+      const newMessage = new Message({ contractId, senderId, senderName, text });
+      await newMessage.save();
+      io.to(contractId).emit('receive_contract_message', newMessage);
+    } catch (err) {
+      console.error('Error saving contract message:', err);
+    }
+  });
+
+  socket.on('send_notification', async (data) => {
+    try {
+      const newNotif = new Notification(data);
+      await newNotif.save();
+      io.emit(`notification_${data.userId}`, newNotif);
+    } catch (err) {
+      console.error('Error saving real-time notification:', err);
+    }
+  });
+
+  socket.on('disconnect', () => {
+    console.log(`User disconnected: ${socket.id}`);
+  });
+});
+
+server.listen(PORT, () => {
+  console.log(`YuFon-ProLink server running on port ${PORT} with Contract Chat & Cloudinary support`);
+});
