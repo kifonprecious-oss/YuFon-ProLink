@@ -10,6 +10,7 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import ServicesPage from './pages/ServicesPage';
 import FindJobsPage from './pages/FindJobsPage';
+import SubmitProposalPage from './pages/SubmitProposalPage';
 import MyJobsPage from './pages/MyJobsPage';
 import DashboardPage from './pages/DashboardPage';
 import ProfileSetupPage from './pages/ProfileSetupPage';
@@ -46,6 +47,7 @@ export default function App() {
                 {/* Client & Pro Routes */}
                 <Route path="/services" element={<ServicesPage />} />
                 <Route path="/find-jobs" element={<FindJobsPage />} />
+                <Route path="/apply/:jobId" element={<SubmitProposalPage />} />
                 <Route path="/post-request" element={<PostRequestPage />} />
                 <Route path="/my-jobs" element={<MyJobsPage />} />
                 <Route path="/proposals" element={<MyJobsPage />} />
