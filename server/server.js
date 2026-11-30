@@ -116,13 +116,16 @@ const messageSchema = new mongoose.Schema({
 });
 
 const proposalSchema = new mongoose.Schema({
-  jobId: String,
-  professionalId: String,
-  professionalName: String,
-  coverLetter: String,
-  bidAmount: String,
-  deliveryTime: String,
-  status: { type: String, default: 'Pending' },
+  jobId: { type: String, required: true },
+  jobTitle: { type: String, default: 'Project Request' },
+  clientId: { type: String },
+  clientName: { type: String, default: 'Client' },
+  professionalId: { type: String, required: true },
+  professionalName: { type: String, required: true },
+  coverLetter: { type: String, required: true },
+  bidAmount: { type: String, required: true },
+  deliveryTime: { type: String, required: true },
+  status: { type: String, enum: ['Pending', 'Offered', 'Accepted', 'Rejected'], default: 'Pending' },
   createdAt: { type: String, default: () => new Date().toLocaleDateString() }
 });
 
@@ -309,7 +312,13 @@ app.get('/api/client-requests', async (req, res) => {
 // 5. Proposals Endpoints
 app.get('/api/proposals', async (req, res) => {
   try {
-    const proposals = await Proposal.find();
+    const { clientId, professionalId, jobId } = req.query;
+    const filter = {};
+    if (clientId) filter.clientId = clientId;
+    if (professionalId) filter.professionalId = professionalId;
+    if (jobId) filter.jobId = jobId;
+
+    const proposals = await Proposal.find(filter).sort({ _id: -1 });
     res.json(proposals);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -318,9 +327,94 @@ app.get('/api/proposals', async (req, res) => {
 
 app.post('/api/proposals', async (req, res) => {
   try {
-    const newProposal = new Proposal(req.body);
+    const {
+      jobId,
+      jobTitle,
+      clientId: providedClientId,
+      clientName: providedClientName,
+      professionalId,
+      professionalName,
+      coverLetter,
+      bidAmount,
+      deliveryTime
+    } = req.body;
+
+    let resolvedClientId = providedClientId || '';
+    let resolvedClientName = providedClientName || 'Client';
+    let resolvedJobTitle = jobTitle || 'Service Request';
+
+    if (jobId && mongoose.Types.ObjectId.isValid(jobId)) {
+      const job = await ServiceRequest.findById(jobId);
+      if (job) {
+        if (!resolvedClientId && job.clientId) resolvedClientId = job.clientId;
+        if (job.clientName) resolvedClientName = job.clientName;
+        resolvedJobTitle = job.title || job.projectTitle || resolvedJobTitle;
+      }
+    }
+
+    const newProposal = new Proposal({
+      jobId,
+      jobTitle: resolvedJobTitle,
+      clientId: resolvedClientId,
+      clientName: resolvedClientName,
+      professionalId,
+      professionalName: professionalName || 'Verified Professional',
+      coverLetter,
+      bidAmount,
+      deliveryTime,
+      status: 'Pending'
+    });
+
     await newProposal.save();
+
+    if (resolvedClientId) {
+      const notif = new Notification({
+        userId: resolvedClientId,
+        title: 'New Job Proposal Received!',
+        message: `${newProposal.professionalName} applied for "${resolvedJobTitle}" (${bidAmount || 'Negotiated'}).`
+      });
+      await notif.save();
+      io.emit(`notification_${resolvedClientId}`, notif);
+    }
+
     res.status(201).json({ message: 'Proposal submitted successfully', proposal: newProposal });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Client Offers Job or Rejects Proposal
+app.put('/api/proposals/:id/decision', async (req, res) => {
+  try {
+    const { decision } = req.body; // 'Offered' or 'Rejected'
+    if (!['Offered', 'Rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'Decision must be Offered or Rejected' });
+    }
+
+    const proposal = await Proposal.findByIdAndUpdate(
+      req.params.id,
+      { status: decision },
+      { new: true }
+    );
+
+    if (!proposal) {
+      return res.status(404).json({ error: 'Proposal not found' });
+    }
+
+    if (proposal.professionalId) {
+      const notif = new Notification({
+        userId: proposal.professionalId,
+        title: decision === 'Offered' ? 'Job Offer Received!' : 'Proposal Update',
+        message:
+          decision === 'Offered'
+            ? `${proposal.clientName || 'The client'} offered you the job "${proposal.jobTitle}".`
+            : `Your proposal for "${proposal.jobTitle}" was not selected this time.`
+      });
+      await notif.save();
+      io.emit(`notification_${proposal.professionalId}`, notif);
+    }
+
+    res.json({ message: `Proposal marked as ${decision}`, proposal });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }

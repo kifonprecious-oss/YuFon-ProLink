@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Search, MapPin, ShieldCheck, Wrench, ArrowRight,
-  MessageSquare, Building2, Zap, Droplet, Cog, Cpu, Compass, Layers, DollarSign, Calendar, FileText
+  MessageSquare, Building2, Zap, Droplet, Cog, Cpu, Compass, Layers, DollarSign, Calendar, FileText, X, Send
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import Footer from '../components/Footer';
@@ -14,6 +14,18 @@ export default function FindJobsPage() {
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Proposal Modal State
+  const [selectedJob, setSelectedJob] = useState(null);
+  const [coverLetter, setCoverLetter] = useState('');
+  const [bidAmount, setBidAmount] = useState('');
+  const [deliveryTime, setDeliveryTime] = useState('3 - 5 Days');
+  const [submittingProposal, setSubmittingProposal] = useState(false);
+  const [proposalFeedback, setProposalFeedback] = useState('');
+
+  const storedUser = JSON.parse(localStorage.getItem('currentUser') || '{}');
+  const currentUserId = storedUser?._id || storedUser?.id || '';
+  const currentUserName = storedUser?.name || 'Verified Professional';
 
   const categories = [
     { id: 'All', labelEn: 'All Categories', labelFr: 'Toutes les Catégories', icon: Layers },
@@ -94,12 +106,64 @@ export default function FindJobsPage() {
     return matchesSearch && matchesCategory;
   });
 
-  const handleApplyJob = (jobTitle) => {
-    alert(
-      lang === 'fr'
-        ? `Candidature envoyée avec succès pour le poste : "${jobTitle}". Le client vérifié examinera votre profil et vous contactera.`
-        : `Application successfully submitted for "${jobTitle}". The client will review your professional credentials and reach out.`
-    );
+  const openProposalModal = (job) => {
+    setSelectedJob(job);
+    setCoverLetter('');
+    setBidAmount(job.budget && job.budget !== 'Discussed via Chat' ? job.budget : '');
+    setDeliveryTime('3 - 5 Days');
+    setProposalFeedback('');
+  };
+
+  const handleSubmitProposal = async (e) => {
+    e.preventDefault();
+    if (!selectedJob || !coverLetter.trim()) return;
+
+    setSubmittingProposal(true);
+    setProposalFeedback('');
+
+    const jobTitle = selectedJob.title || selectedJob.projectTitle || 'Service Request';
+    const payload = {
+      jobId: selectedJob._id || selectedJob.id || selectedJob._resolvedId,
+      jobTitle,
+      clientId: selectedJob.clientId || '',
+      clientName: selectedJob.clientName || 'Client',
+      professionalId: currentUserId || 'guest-pro',
+      professionalName: currentUserName,
+      coverLetter: coverLetter.trim(),
+      bidAmount: bidAmount.trim() || 'Negotiated',
+      deliveryTime: deliveryTime.trim() || 'Flexible'
+    };
+
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/proposals`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Could not submit proposal');
+      }
+
+      const existingLocal = JSON.parse(localStorage.getItem('jobProposals') || '[]');
+      localStorage.setItem('jobProposals', JSON.stringify([data.proposal || payload, ...existingLocal]));
+
+      setProposalFeedback(
+        lang === 'fr'
+          ? 'Votre candidature et votre notification ont été envoyées au client !'
+          : 'Your proposal and notification have been sent to the client!'
+      );
+
+      setTimeout(() => {
+        setSelectedJob(null);
+        setProposalFeedback('');
+      }, 1200);
+    } catch (err) {
+      setProposalFeedback(err.message || 'Failed to send proposal. Please try again.');
+    } finally {
+      setSubmittingProposal(false);
+    }
   };
 
   return (
@@ -228,7 +292,7 @@ export default function FindJobsPage() {
                         <MessageSquare className="h-4 w-4" />
                       </Link>
                       <button
-                        onClick={() => handleApplyJob(title)}
+                        onClick={() => openProposalModal(job)}
                         className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-5 py-2.5 rounded-2xl text-xs transition shadow-lg flex items-center gap-1.5"
                       >
                         {lang === 'fr' ? 'Postuler' : 'Apply Now'} <ArrowRight className="h-3.5 w-3.5" />
@@ -260,6 +324,107 @@ export default function FindJobsPage() {
         )}
 
       </div>
+
+      {/* Proposal Composer Modal */}
+      {selectedJob && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#111622] border border-slate-700 rounded-3xl max-w-lg w-full p-6 shadow-2xl relative">
+            <button
+              onClick={() => setSelectedJob(null)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-white bg-[#0A0D14] p-2 rounded-xl border border-slate-800"
+              aria-label="Close proposal modal"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <span className="inline-block bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold px-2.5 py-0.5 rounded-full mb-2">
+              {lang === 'fr' ? 'Candidature & Proposition' : 'Job Proposal Application'}
+            </span>
+            <h2 className="text-lg font-black text-white">
+              {selectedJob.title || selectedJob.projectTitle}
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5 mb-4">
+              {lang === 'fr' ? 'Client :' : 'Client:'} <strong className="text-slate-200">{selectedJob.clientName || 'Client'}</strong> • {selectedJob.location || 'Cameroon'}
+            </p>
+
+            <form onSubmit={handleSubmitProposal} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                  {lang === 'fr' ? 'Pourquoi devez-vous être choisi pour ce poste ?' : 'Why should the client give you this job?'}
+                </label>
+                <textarea
+                  rows={4}
+                  required
+                  value={coverLetter}
+                  onChange={(e) => setCoverLetter(e.target.value)}
+                  placeholder={
+                    lang === 'fr'
+                      ? 'Expliquez votre expérience, vos réalisations similaires et comment vous allez livrer ce projet...'
+                      : 'Explain your relevant experience, past work, and why you are the best fit to deliver this job...'
+                  }
+                  className="w-full bg-[#0A0D14] border border-slate-700 rounded-2xl p-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                    {lang === 'fr' ? 'Votre Tarif / Offre (XAF)' : 'Your Bid / Rate (XAF)'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={bidAmount}
+                    onChange={(e) => setBidAmount(e.target.value)}
+                    placeholder="e.g. 45,000 XAF"
+                    className="w-full bg-[#0A0D14] border border-slate-700 rounded-2xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-200 mb-1.5">
+                    {lang === 'fr' ? 'Délai de Livraison' : 'Estimated Delivery Time'}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={deliveryTime}
+                    onChange={(e) => setDeliveryTime(e.target.value)}
+                    placeholder="e.g. 4 Days"
+                    className="w-full bg-[#0A0D14] border border-slate-700 rounded-2xl px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                  />
+                </div>
+              </div>
+
+              {proposalFeedback && (
+                <p className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-2.5">
+                  {proposalFeedback}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedJob(null)}
+                  className="px-4 py-2.5 rounded-2xl text-xs font-bold text-slate-300 bg-[#0A0D14] border border-slate-700 hover:bg-slate-800 transition"
+                >
+                  {lang === 'fr' ? 'Annuler' : 'Cancel'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingProposal}
+                  className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold px-5 py-2.5 rounded-2xl text-xs transition shadow-lg flex items-center gap-1.5"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {submittingProposal
+                    ? (lang === 'fr' ? 'Envoi...' : 'Submitting...')
+                    : (lang === 'fr' ? 'Envoyer la Candidature' : 'Submit Proposal')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       <Footer />
     </div>
   );
