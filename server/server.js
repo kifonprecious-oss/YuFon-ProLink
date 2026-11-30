@@ -13,7 +13,7 @@ const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
     origin: "*",
-    methods: ["GET", "POST"]
+    methods: ["GET", "POST", "PUT"]
   }
 });
 
@@ -67,9 +67,7 @@ const userSchema = new mongoose.Schema({
   category: String,
   rate: String,
   verified: { type: Boolean, default: false },
-  isApproved: { type: Boolean, default: false }, // Account approval lock
-  
-  // Profile Setup Fields
+  isApproved: { type: Boolean, default: false },
   dob: { type: Date },
   profilePicture: { type: String },
   bio: { type: String },
@@ -80,7 +78,7 @@ const userSchema = new mongoose.Schema({
 
 const requestSchema = new mongoose.Schema({
   title: { type: String, required: true },
-  projectTitle: String, // Backwards compatibility alias
+  projectTitle: String,
   location: { type: String, required: true },
   description: { type: String, required: true },
   category: { type: String, default: 'Software & Digital Development' },
@@ -96,7 +94,7 @@ const requestSchema = new mongoose.Schema({
 });
 
 const reviewSchema = new mongoose.Schema({
-  contractId: { type: String, required: true, unique: true }, // Contract lock for verified reviews
+  contractId: { type: String, required: true, unique: true },
   professionalId: { type: String, required: true },
   clientId: { type: String, required: true },
   clientName: { type: String, required: true },
@@ -106,7 +104,7 @@ const reviewSchema = new mongoose.Schema({
 });
 
 const messageSchema = new mongoose.Schema({
-  contractId: { type: String }, // Optional when sending direct messages
+  contractId: { type: String },
   recipientId: { type: String },
   sender: { type: String, default: 'client' },
   senderId: { type: String },
@@ -126,33 +124,78 @@ const proposalSchema = new mongoose.Schema({
   bidAmount: { type: String, required: true },
   deliveryTime: { type: String, required: true },
   status: { type: String, enum: ['Pending', 'Offered', 'Accepted', 'Rejected'], default: 'Pending' },
+  contractId: { type: String },
   createdAt: { type: String, default: () => new Date().toLocaleDateString() }
 });
 
+const auditEntrySchema = new mongoose.Schema({
+  action: { type: String, required: true },
+  actorId: { type: String },
+  actorName: { type: String },
+  actorRole: { type: String },
+  details: { type: String, required: true },
+  timestamp: { type: Date, default: Date.now }
+}, { _id: false });
+
 const contractSchema = new mongoose.Schema({
+  proposalId: { type: String },
+  jobId: { type: String },
   clientId: { type: String, required: true },
   clientName: { type: String, required: true },
   professionalId: { type: String, required: true },
   professionalName: { type: String, required: true },
   projectTitle: { type: String, required: true },
-  agreedAmount: { type: Number, required: true }, // Numeric value in XAF
+  projectDescription: { type: String, default: '' },
+  proposalSummary: { type: String, default: '' },
+  agreedAmount: { type: Number, required: true },
+  escrowBalance: { type: Number, default: 0 },
+  releasedAmount: { type: Number, default: 0 },
   paymentMethod: { type: String, enum: ['MTN MoMo', 'Orange Money', 'Pending'], default: 'Pending' },
   paymentPhone: { type: String },
   transactionRef: { type: String },
   escrowStatus: { 
     type: String, 
-    enum: ['Unfunded', 'Funded in Escrow', 'Released to Pro', 'Disputed', 'Refunded'], 
+    enum: ['Unfunded', 'Funded in Escrow', 'Partially Released', 'Released to Pro', 'Disputed', 'Refunded'], 
     default: 'Unfunded' 
   },
+  workStatus: {
+    type: String,
+    enum: ['Ongoing', 'Completed'],
+    default: 'Ongoing'
+  },
+  lastStatusNote: { type: String, default: '' },
   disputeReason: { type: String },
   disputedBy: { type: String },
   adminNotes: { type: String },
   status: { type: String, enum: ['Active', 'Completed', 'Cancelled'], default: 'Active' },
+  projectSummary: { type: String, default: '' },
+  completedAt: { type: Date },
+  auditTrail: { type: [auditEntrySchema], default: [] },
   createdAt: { type: Date, default: Date.now }
 });
 
+const receiptSchema = new mongoose.Schema({
+  receiptNumber: { type: String, required: true, unique: true },
+  contractId: { type: String, required: true },
+  projectTitle: { type: String, required: true },
+  clientId: { type: String, required: true },
+  clientName: { type: String, required: true },
+  professionalId: { type: String, required: true },
+  professionalName: { type: String, required: true },
+  amountReleased: { type: Number, required: true },
+  currency: { type: String, default: 'XAF' },
+  paymentMethod: { type: String, default: 'Escrow' },
+  paymentPhone: { type: String, default: '' },
+  transactionRef: { type: String, required: true },
+  releaseType: { type: String, enum: ['Partial Release', 'Full Release'], default: 'Full Release' },
+  remainingEscrowBalance: { type: Number, default: 0 },
+  notes: { type: String, default: '' },
+  copiesSavedFor: { type: [String], default: ['client', 'professional'] },
+  issuedAt: { type: Date, default: Date.now }
+});
+
 const notificationSchema = new mongoose.Schema({
-  userId: { type: String, required: true }, // Recipient user ID
+  userId: { type: String, required: true },
   title: { type: String, required: true },
   message: { type: String, required: true },
   read: { type: Boolean, default: false },
@@ -177,9 +220,37 @@ const Review = mongoose.model('Review', reviewSchema);
 const Message = mongoose.model('Message', messageSchema);
 const Proposal = mongoose.model('Proposal', proposalSchema);
 const Contract = mongoose.model('Contract', contractSchema);
+const Receipt = mongoose.model('Receipt', receiptSchema);
 const Notification = mongoose.model('Notification', notificationSchema);
 const PortfolioItem = mongoose.model('PortfolioItem', portfolioSchema);
 
+function parseAmountXaf(raw, fallback = 0) {
+  if (typeof raw === 'number' && !Number.isNaN(raw)) return Math.max(0, raw);
+  if (!raw) return fallback;
+  const cleaned = String(raw).replace(/[^0-9.]/g, '');
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function buildProjectSummaryText(contract) {
+  const lines = [
+    `Project: ${contract.projectTitle}`,
+    `Client: ${contract.clientName} (ID: ${contract.clientId})`,
+    `Professional: ${contract.professionalName} (ID: ${contract.professionalId})`,
+    `Agreed Amount: ${Number(contract.agreedAmount || 0).toLocaleString()} XAF`,
+    `Current Escrow Balance: ${Number(contract.escrowBalance || 0).toLocaleString()} XAF`,
+    `Total Released: ${Number(contract.releasedAmount || 0).toLocaleString()} XAF`,
+    `Work Status: ${contract.workStatus || 'Ongoing'} | Contract Status: ${contract.status || 'Active'} | Escrow Status: ${contract.escrowStatus}`,
+    `Audit Events Recorded: ${(contract.auditTrail || []).length}`
+  ];
+  if (contract.disputeReason) {
+    lines.push(`Dispute Reason: ${contract.disputeReason}`);
+  }
+  if (contract.adminNotes) {
+    lines.push(`Admin Notes: ${contract.adminNotes}`);
+  }
+  return lines.join(' | ');
+}
 
 // --- REST API Endpoints ---
 
@@ -206,7 +277,7 @@ app.post('/api/register', async (req, res) => {
       phone, 
       category: category || 'Technical & Engineering Services', 
       rate: rate || '15,000 XAF / hr',
-      isApproved: false // Requires admin approval before login
+      isApproved: false
     });
 
     await newUser.save();
@@ -226,7 +297,7 @@ app.get('/api/professionals', async (req, res) => {
   }
 });
 
-// 2b. Get Single User / Professional by ID (for ProfileDetailPage)
+// 2b. Get Single User / Professional by ID
 app.get('/api/users/:id', async (req, res) => {
   try {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
@@ -242,7 +313,7 @@ app.get('/api/users/:id', async (req, res) => {
   }
 });
 
-// 2c. Get Profile (query ?userId=... or first matching user)
+// 2c. Get Profile
 app.get('/api/profile', async (req, res) => {
   try {
     const { userId } = req.query;
@@ -292,17 +363,20 @@ app.post('/api/requests', async (req, res) => {
 // 4. Get Service Requests (Client Requests)
 app.get('/api/requests', async (req, res) => {
   try {
-    const requests = await ServiceRequest.find().sort({ createdAt: -1 });
+    const { clientId } = req.query;
+    const filter = clientId ? { clientId } : {};
+    const requests = await ServiceRequest.find(filter).sort({ createdAt: -1 });
     res.json(requests);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Alias for /api/client-requests to match frontend calls
 app.get('/api/client-requests', async (req, res) => {
   try {
-    const requests = await ServiceRequest.find().sort({ createdAt: -1 });
+    const { clientId } = req.query;
+    const filter = clientId ? { clientId } : {};
+    const requests = await ServiceRequest.find(filter).sort({ createdAt: -1 });
     res.json(requests);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -383,12 +457,99 @@ app.post('/api/proposals', async (req, res) => {
   }
 });
 
-// Client Offers Job or Rejects Proposal
+// Client Approves Proposal -> Awards Contract & Creates Ongoing Project
+app.post('/api/proposals/:id/approve', async (req, res) => {
+  try {
+    const proposal = await Proposal.findById(req.params.id);
+    if (!proposal) {
+      return res.status(404).json({ error: 'Proposal not found' });
+    }
+
+    let jobDoc = null;
+    if (proposal.jobId && mongoose.Types.ObjectId.isValid(proposal.jobId)) {
+      jobDoc = await ServiceRequest.findById(proposal.jobId);
+    }
+
+    const clientId = req.body.clientId || proposal.clientId || (jobDoc && jobDoc.clientId) || '';
+    const clientName = req.body.clientName || proposal.clientName || (jobDoc && jobDoc.clientName) || 'Client';
+    const agreedAmount = parseAmountXaf(req.body.agreedAmount ?? proposal.bidAmount ?? (jobDoc && jobDoc.budget), 10000);
+    const projectTitle = req.body.projectTitle || proposal.jobTitle || (jobDoc && (jobDoc.title || jobDoc.projectTitle)) || 'Awarded Project';
+
+    const initialAudit = [
+      {
+        action: 'PROPOSAL_SUBMITTED',
+        actorId: proposal.professionalId,
+        actorName: proposal.professionalName,
+        actorRole: 'professional',
+        details: `Proposal submitted with bid "${proposal.bidAmount}" and timeline "${proposal.deliveryTime}". Pitch: "${proposal.coverLetter}"`
+      },
+      {
+        action: 'CONTRACT_AWARDED',
+        actorId: clientId,
+        actorName: clientName,
+        actorRole: 'client',
+        details: `Client approved proposal and awarded contract for "${projectTitle}" (${agreedAmount.toLocaleString()} XAF). Project status set to Ongoing.`
+      }
+    ];
+
+    const contract = new Contract({
+      proposalId: String(proposal._id),
+      jobId: proposal.jobId,
+      clientId,
+      clientName,
+      professionalId: proposal.professionalId,
+      professionalName: proposal.professionalName,
+      projectTitle,
+      projectDescription: (jobDoc && jobDoc.description) || '',
+      proposalSummary: `Bid: ${proposal.bidAmount} | Delivery: ${proposal.deliveryTime} | Pitch: ${proposal.coverLetter}`,
+      agreedAmount,
+      escrowBalance: 0,
+      releasedAmount: 0,
+      escrowStatus: 'Unfunded',
+      workStatus: 'Ongoing',
+      status: 'Active',
+      auditTrail: initialAudit
+    });
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
+
+    proposal.status = 'Accepted';
+    proposal.contractId = String(contract._id);
+    await proposal.save();
+
+    if (jobDoc) {
+      jobDoc.status = 'Awarded';
+      jobDoc.professionalId = proposal.professionalId;
+      jobDoc.professionalName = proposal.professionalName;
+      await jobDoc.save();
+    }
+
+    if (proposal.professionalId) {
+      const notif = new Notification({
+        userId: proposal.professionalId,
+        title: 'Contract Awarded — Ongoing Project!',
+        message: `${clientName} approved your proposal for "${projectTitle}". The project is now listed under Ongoing Projects.`
+      });
+      await notif.save();
+      io.emit(`notification_${proposal.professionalId}`, notif);
+    }
+
+    res.status(201).json({
+      message: 'Proposal approved and contract created as an ongoing project',
+      proposal,
+      contract
+    });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Client Rejects Proposal
 app.put('/api/proposals/:id/decision', async (req, res) => {
   try {
-    const { decision } = req.body; // 'Offered' or 'Rejected'
-    if (!['Offered', 'Rejected'].includes(decision)) {
-      return res.status(400).json({ error: 'Decision must be Offered or Rejected' });
+    const { decision } = req.body;
+    if (!['Offered', 'Accepted', 'Rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'Decision must be Offered, Accepted, or Rejected' });
     }
 
     const proposal = await Proposal.findByIdAndUpdate(
@@ -404,11 +565,11 @@ app.put('/api/proposals/:id/decision', async (req, res) => {
     if (proposal.professionalId) {
       const notif = new Notification({
         userId: proposal.professionalId,
-        title: decision === 'Offered' ? 'Job Offer Received!' : 'Proposal Update',
+        title: decision === 'Rejected' ? 'Proposal Update' : 'Job Offer Received!',
         message:
-          decision === 'Offered'
-            ? `${proposal.clientName || 'The client'} offered you the job "${proposal.jobTitle}".`
-            : `Your proposal for "${proposal.jobTitle}" was not selected this time.`
+          decision === 'Rejected'
+            ? `Your proposal for "${proposal.jobTitle}" was declined by ${proposal.clientName || 'the client'}.`
+            : `${proposal.clientName || 'The client'} sent you an offer for "${proposal.jobTitle}".`
       });
       await notif.save();
       io.emit(`notification_${proposal.professionalId}`, notif);
@@ -420,11 +581,34 @@ app.put('/api/proposals/:id/decision', async (req, res) => {
   }
 });
 
-// 6. Contracts & Escrow Endpoints
+// 6. Contracts, Project Status, Escrow & Dual Receipts Endpoints
 app.get('/api/contracts', async (req, res) => {
   try {
-    const contracts = await Contract.find();
+    const { userId, clientId, professionalId } = req.query;
+    const filter = {};
+    if (clientId) filter.clientId = clientId;
+    if (professionalId) filter.professionalId = professionalId;
+    if (userId && !clientId && !professionalId) {
+      filter.$or = [{ clientId: userId }, { professionalId: userId }];
+    }
+
+    const contracts = await Contract.find(filter).sort({ createdAt: -1 });
     res.json(contracts);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/contracts/:id', async (req, res) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid contract ID format' });
+    }
+    const contract = await Contract.findById(req.params.id);
+    if (!contract) return res.status(404).json({ error: 'Contract not found' });
+
+    const receipts = await Receipt.find({ contractId: String(contract._id) }).sort({ issuedAt: -1 });
+    res.json({ contract, receipts });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -432,9 +616,69 @@ app.get('/api/contracts', async (req, res) => {
 
 app.post('/api/contracts', async (req, res) => {
   try {
-    const newContract = new Contract(req.body);
+    const agreedAmount = parseAmountXaf(req.body.agreedAmount, 0);
+    const newContract = new Contract({
+      ...req.body,
+      agreedAmount,
+      escrowBalance: 0,
+      releasedAmount: 0,
+      workStatus: req.body.workStatus || 'Ongoing',
+      auditTrail: [
+        {
+          action: 'CONTRACT_CREATED',
+          actorId: req.body.clientId,
+          actorName: req.body.clientName || 'Client',
+          actorRole: 'client',
+          details: `Contract created for "${req.body.projectTitle}" (${agreedAmount.toLocaleString()} XAF).`
+        }
+      ]
+    });
+    newContract.projectSummary = buildProjectSummaryText(newContract);
     await newContract.save();
     res.status(201).json({ message: 'Contract created successfully', contract: newContract });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Professional Updates Project Status (Ongoing vs Completed)
+app.put('/api/contracts/:id/status', async (req, res) => {
+  try {
+    const { workStatus, statusNote, actorId, actorName } = req.body;
+    if (!['Ongoing', 'Completed'].includes(workStatus)) {
+      return res.status(400).json({ error: 'workStatus must be Ongoing or Completed' });
+    }
+
+    const contract = await Contract.findById(req.params.id);
+    if (!contract) return res.status(404).json({ error: 'Contract not found' });
+
+    contract.workStatus = workStatus;
+    if (statusNote !== undefined) contract.lastStatusNote = statusNote;
+    if (workStatus === 'Completed' && !contract.completedAt) {
+      contract.completedAt = new Date();
+    }
+
+    contract.auditTrail.push({
+      action: 'PROJECT_STATUS_UPDATED',
+      actorId: actorId || contract.professionalId,
+      actorName: actorName || contract.professionalName,
+      actorRole: 'professional',
+      details: `Project status updated to "${workStatus}"${statusNote ? ` — Note: "${statusNote}"` : ''}.`
+    });
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
+
+    if (contract.clientId) {
+      const notif = new Notification({
+        userId: contract.clientId,
+        title: `Project Marked ${workStatus}`,
+        message: `${contract.professionalName} updated "${contract.projectTitle}" to ${workStatus}${statusNote ? `: ${statusNote}` : '.'}`
+      });
+      await notif.save();
+      io.emit(`notification_${contract.clientId}`, notif);
+    }
+
+    res.json({ message: `Project status updated to ${workStatus}`, contract });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -443,26 +687,38 @@ app.post('/api/contracts', async (req, res) => {
 // Fund Contract into Escrow via MTN MoMo / Orange Money
 app.put('/api/contracts/:id/fund-escrow', async (req, res) => {
   try {
-    const { paymentMethod, paymentPhone } = req.body;
-    const transactionRef = `YUFON-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
-      {
-        paymentMethod,
-        paymentPhone,
-        transactionRef,
-        escrowStatus: 'Funded in Escrow'
-      },
-      { new: true }
-    );
-
+    const { paymentMethod, paymentPhone, amount } = req.body;
+    const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
+
+    const depositAmount = parseAmountXaf(amount, contract.agreedAmount);
+    const transactionRef = `YUFON-ESC-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    contract.paymentMethod = paymentMethod || contract.paymentMethod || 'MTN MoMo';
+    if (paymentPhone) contract.paymentPhone = paymentPhone;
+    contract.transactionRef = transactionRef;
+    contract.escrowBalance = Number(contract.escrowBalance || 0) + depositAmount;
+    if (depositAmount > Number(contract.agreedAmount || 0)) {
+      contract.agreedAmount = contract.escrowBalance + Number(contract.releasedAmount || 0);
+    }
+    if (contract.escrowStatus !== 'Disputed') {
+      contract.escrowStatus = 'Funded in Escrow';
+    }
+
+    contract.auditTrail.push({
+      action: 'ESCROW_FUNDED',
+      actorId: contract.clientId,
+      actorName: contract.clientName,
+      actorRole: 'client',
+      details: `Deposited ${depositAmount.toLocaleString()} XAF into escrow via ${contract.paymentMethod} (Ref: ${transactionRef}). Available escrow: ${contract.escrowBalance.toLocaleString()} XAF.`
+    });
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
 
     const notif = new Notification({
       userId: contract.professionalId,
       title: 'Escrow Funded!',
-      message: `${contract.clientName} deposited ${contract.agreedAmount.toLocaleString()} XAF via ${paymentMethod} for "${contract.projectTitle}".`
+      message: `${contract.clientName} deposited ${depositAmount.toLocaleString()} XAF into escrow for "${contract.projectTitle}".`
     });
     await notif.save();
     io.emit(`notification_${contract.professionalId}`, notif);
@@ -473,58 +729,153 @@ app.put('/api/contracts/:id/fund-escrow', async (req, res) => {
   }
 });
 
-// Client Approves Work & Releases Escrow Funds to Professional
+// Release Money from Escrow (Partial or Full) & Generate Saved Receipts for Both Parties
 app.put('/api/contracts/:id/release-escrow', async (req, res) => {
   try {
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
-      {
-        escrowStatus: 'Released to Pro',
-        status: 'Completed'
-      },
-      { new: true }
-    );
-
+    const { amount, notes } = req.body || {};
+    const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
-    const notif = new Notification({
-      userId: contract.professionalId,
-      title: 'Funds Released!',
-      message: `${contract.agreedAmount.toLocaleString()} XAF has been released to your account for "${contract.projectTitle}".`
-    });
-    await notif.save();
-    io.emit(`notification_${contract.professionalId}`, notif);
+    const availableEscrow = Number(contract.escrowBalance || 0);
+    const releaseAmount = amount !== undefined && amount !== null && amount !== ''
+      ? parseAmountXaf(amount, availableEscrow)
+      : availableEscrow;
 
-    res.json({ message: 'Funds released and contract marked completed', contract });
+    if (releaseAmount <= 0) {
+      return res.status(400).json({ error: 'No funds available in escrow to release. Please fund escrow first.' });
+    }
+    if (releaseAmount > availableEscrow) {
+      return res.status(400).json({
+        error: `Release amount (${releaseAmount.toLocaleString()} XAF) exceeds available escrow balance (${availableEscrow.toLocaleString()} XAF).`
+      });
+    }
+
+    const remainingEscrow = availableEscrow - releaseAmount;
+    const isFullRelease = remainingEscrow === 0;
+    const txRef = `YUFON-REL-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const receiptNumber = `RCP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100000 + Math.random() * 900000)}`;
+
+    contract.escrowBalance = remainingEscrow;
+    contract.releasedAmount = Number(contract.releasedAmount || 0) + releaseAmount;
+    contract.transactionRef = txRef;
+    contract.escrowStatus = isFullRelease ? 'Released to Pro' : 'Partially Released';
+
+    if (isFullRelease && contract.workStatus === 'Completed') {
+      contract.status = 'Completed';
+      if (!contract.completedAt) contract.completedAt = new Date();
+    }
+
+    const receipt = new Receipt({
+      receiptNumber,
+      contractId: String(contract._id),
+      projectTitle: contract.projectTitle,
+      clientId: contract.clientId,
+      clientName: contract.clientName,
+      professionalId: contract.professionalId,
+      professionalName: contract.professionalName,
+      amountReleased: releaseAmount,
+      currency: 'XAF',
+      paymentMethod: contract.paymentMethod || 'Escrow',
+      paymentPhone: contract.paymentPhone || '',
+      transactionRef: txRef,
+      releaseType: isFullRelease ? 'Full Release' : 'Partial Release',
+      remainingEscrowBalance: remainingEscrow,
+      notes: notes || (isFullRelease ? 'Final escrow payout released.' : 'Partial escrow milestone/payout released.'),
+      copiesSavedFor: ['client', 'professional']
+    });
+    await receipt.save();
+
+    contract.auditTrail.push({
+      action: 'ESCROW_RELEASED_RECEIPT_ISSUED',
+      actorId: contract.clientId,
+      actorName: contract.clientName,
+      actorRole: 'client',
+      details: `Released ${releaseAmount.toLocaleString()} XAF (${receipt.releaseType}). Receipt ${receiptNumber} saved for both client and professional. Remaining escrow: ${remainingEscrow.toLocaleString()} XAF.`
+    });
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
+
+    const proNotif = new Notification({
+      userId: contract.professionalId,
+      title: `Funds Released — Receipt ${receiptNumber}`,
+      message: `${contract.clientName} released ${releaseAmount.toLocaleString()} XAF for "${contract.projectTitle}". Receipt ${receiptNumber} has been saved to your records.`
+    });
+    await proNotif.save();
+    io.emit(`notification_${contract.professionalId}`, proNotif);
+
+    const clientNotif = new Notification({
+      userId: contract.clientId,
+      title: `Payment Receipt Saved — ${receiptNumber}`,
+      message: `You released ${releaseAmount.toLocaleString()} XAF for "${contract.projectTitle}". Receipt ${receiptNumber} is saved for dispute protection.`
+    });
+    await clientNotif.save();
+    io.emit(`notification_${contract.clientId}`, clientNotif);
+
+    res.json({
+      message: 'Funds released and receipt saved for both client and professional',
+      contract,
+      receipt
+    });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
 });
 
-// Raise a Dispute on a Contract
+// Get Saved Receipts by Contract or User
+app.get('/api/contracts/:id/receipts', async (req, res) => {
+  try {
+    const receipts = await Receipt.find({ contractId: req.params.id }).sort({ issuedAt: -1 });
+    res.json(receipts);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/receipts', async (req, res) => {
+  try {
+    const { userId, contractId } = req.query;
+    const filter = {};
+    if (contractId) filter.contractId = contractId;
+    if (userId) filter.$or = [{ clientId: userId }, { professionalId: userId }];
+
+    const receipts = await Receipt.find(filter).sort({ issuedAt: -1 });
+    res.json(receipts);
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Raise a Dispute on a Contract (Locks & Preserves Full Audit Summary)
 app.put('/api/contracts/:id/dispute', async (req, res) => {
   try {
-    const { reason, raisedBy } = req.body;
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
-      {
-        escrowStatus: 'Disputed',
-        disputeReason: reason,
-        disputedBy: raisedBy
-      },
-      { new: true }
-    );
-
+    const { reason, raisedBy, raisedByName } = req.body;
+    const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
-    const targetUserId = contract.clientId === raisedBy ? contract.professionalId : contract.clientId;
-    const notif = new Notification({
-      userId: targetUserId,
-      title: 'Contract Disputed',
-      message: `A dispute has been raised for "${contract.projectTitle}". Admin mediation is underway.`
+    contract.escrowStatus = 'Disputed';
+    contract.disputeReason = reason;
+    contract.disputedBy = raisedBy;
+
+    contract.auditTrail.push({
+      action: 'DISPUTE_RAISED',
+      actorId: raisedBy,
+      actorName: raisedByName || 'Party',
+      actorRole: raisedBy === contract.clientId ? 'client' : 'professional',
+      details: `Dispute raised on "${contract.projectTitle}": "${reason}". Full transaction & receipt log preserved.`
     });
-    await notif.save();
-    io.emit(`notification_${targetUserId}`, notif);
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
+
+    const targetUserId = contract.clientId === raisedBy ? contract.professionalId : contract.clientId;
+    if (targetUserId) {
+      const notif = new Notification({
+        userId: targetUserId,
+        title: 'Contract Disputed',
+        message: `A dispute has been raised for "${contract.projectTitle}". Admin mediation is underway.`
+      });
+      await notif.save();
+      io.emit(`notification_${targetUserId}`, notif);
+    }
 
     res.json({ message: 'Dispute submitted successfully', contract });
   } catch (error) {
@@ -532,22 +883,29 @@ app.put('/api/contracts/:id/dispute', async (req, res) => {
   }
 });
 
-// Admin Resolves Dispute (Refund Client or Release to Pro)
+// Admin Resolves Dispute (Refund Client or Release Remaining Escrow to Pro)
 app.put('/api/admin/contracts/:id/resolve', async (req, res) => {
   try {
-    const { resolution, adminNotes } = req.body; // 'Refunded' or 'Released to Pro'
-
-    const contract = await Contract.findByIdAndUpdate(
-      req.params.id,
-      {
-        escrowStatus: resolution,
-        status: resolution === 'Released to Pro' ? 'Completed' : 'Cancelled',
-        adminNotes
-      },
-      { new: true }
-    );
-
+    const { resolution, adminNotes } = req.body;
+    const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
+
+    contract.escrowStatus = resolution;
+    contract.status = resolution === 'Released to Pro' ? 'Completed' : 'Cancelled';
+    contract.adminNotes = adminNotes;
+
+    if (resolution === 'Refunded' && Number(contract.escrowBalance || 0) > 0) {
+      contract.escrowBalance = 0;
+    }
+
+    contract.auditTrail.push({
+      action: 'DISPUTE_RESOLVED',
+      actorRole: 'admin',
+      actorName: 'Admin Mediator',
+      details: `Admin resolved dispute as "${resolution}"${adminNotes ? ` — Notes: "${adminNotes}"` : ''}.`
+    });
+    contract.projectSummary = buildProjectSummaryText(contract);
+    await contract.save();
 
     const clientNotif = new Notification({
       userId: contract.clientId,
@@ -574,7 +932,7 @@ app.put('/api/admin/contracts/:id/resolve', async (req, res) => {
 // 7. Notifications Endpoints
 app.get('/api/notifications/:userId', async (req, res) => {
   try {
-    const notifications = await Notification.find({ userId: req.params.userId }).sort({ createdAt: -1 }).limit(20);
+    const notifications = await Notification.find({ userId: req.params.userId }).sort({ createdAt: -1 }).limit(30);
     res.json(notifications);
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -635,8 +993,12 @@ app.post('/api/reviews', async (req, res) => {
       return res.status(404).json({ error: 'Contract not found' });
     }
 
-    if (contract.escrowStatus !== 'Released to Pro' && contract.status !== 'Completed') {
-      return res.status(403).json({ error: 'Reviews can only be submitted after contract completion and escrow release.' });
+    if (
+      contract.escrowStatus !== 'Released to Pro' &&
+      contract.escrowStatus !== 'Partially Released' &&
+      contract.status !== 'Completed'
+    ) {
+      return res.status(403).json({ error: 'Reviews can only be submitted after escrow release or contract completion.' });
     }
 
     const existingReview = await Review.findOne({ contractId });
@@ -678,7 +1040,7 @@ app.get('/api/reviews/:professionalId', async (req, res) => {
   }
 });
 
-// 10. Login User / Professional (With Admin Approval Gate)
+// 10. Login User / Professional
 app.post('/api/login', async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -714,7 +1076,7 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
-// 11. Profile Update Endpoint (Cloudinary Supported)
+// 11. Profile Update Endpoint
 app.post('/api/profile/update', upload.single('profilePicture'), async (req, res) => {
   try {
     const { userId, phone, bio, skills } = req.body;
@@ -738,7 +1100,7 @@ app.post('/api/profile/update', upload.single('profilePicture'), async (req, res
     }
 
     if (req.file) {
-      user.profilePicture = req.file.path; // Cloudinary secure URL
+      user.profilePicture = req.file.path;
     }
 
     user.isProfileComplete = true;
@@ -768,213 +1130,5 @@ app.post('/api/profile/update', upload.single('profilePicture'), async (req, res
   }
 });
 
-// 12. Alternative Profile Update Endpoint (Cloudinary Supported)
-app.put('/api/users/profile/:id', upload.fields([
-  { name: 'profilePicture', maxCount: 1 },
-  { name: 'idDocument', maxCount: 1 }
-]), async (req, res) => {
-  try {
-    const { name, dob, location, bio, services } = req.body;
-
-    const servicesArray = typeof services === 'string'
-      ? services.split(',').map(s => s.trim()).filter(Boolean)
-      : services;
-
-    const updateFields = {
-      name: name || undefined,
-      dob,
-      location,
-      bio,
-      services: servicesArray,
-      isProfileComplete: true
-    };
-
-    if (req.files && req.files['profilePicture']) {
-      updateFields.profilePicture = req.files['profilePicture'][0].path;
-    }
-
-    if (req.files && req.files['idDocument']) {
-      updateFields.idDocument = req.files['idDocument'][0].path;
-    }
-
-    const updatedUser = await User.findByIdAndUpdate(
-      req.params.id,
-      updateFields,
-      { new: true }
-    );
-
-    if (!updatedUser) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    res.status(200).json({ message: 'Profile updated successfully', user: updatedUser });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// 13a. Fetch Conversations List (Inbox) for a User
-app.get('/api/conversations/:userId', async (req, res) => {
-  try {
-    const { userId } = req.params;
-    const allMsgs = await Message.find({
-      $or: [{ senderId: userId }, { recipientId: userId }]
-    }).sort({ timestamp: -1 });
-
-    const partnersMap = new Map();
-    for (const msg of allMsgs) {
-      const otherId = msg.senderId === userId ? msg.recipientId : msg.senderId;
-      if (!otherId || partnersMap.has(otherId)) continue;
-
-      let otherName = msg.senderId === userId ? 'User' : (msg.senderName || 'User');
-      if (mongoose.Types.ObjectId.isValid(otherId)) {
-        const otherUser = await User.findById(otherId).select('name');
-        if (otherUser?.name) otherName = otherUser.name;
-      }
-
-      partnersMap.set(otherId, {
-        userId: otherId,
-        name: otherName,
-        lastMessage: msg.text,
-        timestamp: msg.timestamp
-      });
-    }
-
-    res.json(Array.from(partnersMap.values()));
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// 13b. Fetch Direct Chat Messages Between Two Users (or by recipient)
-app.get('/api/messages', async (req, res) => {
-  try {
-    const { recipient, userId } = req.query;
-    if (!recipient) {
-      return res.status(400).json({ error: 'Recipient query parameter is required' });
-    }
-
-    const query = userId
-      ? {
-          $or: [
-            { senderId: userId, recipientId: recipient },
-            { senderId: recipient, recipientId: userId },
-            { contractId: recipient }
-          ]
-        }
-      : {
-          $or: [{ recipientId: recipient }, { contractId: recipient }]
-        };
-
-    const messages = await Message.find(query).sort({ timestamp: 1 });
-    res.json(messages);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// 13c. Fetch Contract-Specific Chat Message History
-app.get('/api/messages/:contractId', async (req, res) => {
-  try {
-    const messages = await Message.find({ contractId: req.params.contractId }).sort({ timestamp: 1 });
-    res.json(messages);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// 14. Admin: Get All Users
-app.get('/api/admin/users', async (req, res) => {
-  try {
-    const users = await User.find().select('-password');
-    res.json(users);
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-// 15. Admin: Approve or Reject User Account
-app.put('/api/admin/users/:id/status', async (req, res) => {
-  try {
-    const { isApproved, verified } = req.body;
-    const updatedUser = await User.findByIdAndUpdate(
-      req.params.id,
-      { isApproved, verified: verified !== undefined ? verified : isApproved },
-      { new: true }
-    ).select('-password');
-
-    if (!updatedUser) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-
-    res.json({ message: `User account ${isApproved ? 'approved' : 'rejected'} successfully`, user: updatedUser });
-  } catch (error) {
-    res.status(500).json({ error: error.message });
-  }
-});
-
-
-// --- WebSocket Real-Time Contract Chat & Notification Handlers ---
-
-io.on('connection', (socket) => {
-  console.log(`User connected via WebSocket: ${socket.id}`);
-
-  // Direct chat messages from ChatPage.jsx
-  socket.on('send_message', async (data) => {
-    try {
-      const { sender, senderId, senderName, recipient, text, timestamp } = data;
-      const newMessage = new Message({
-        recipientId: recipient,
-        sender: sender || 'client',
-        senderId,
-        senderName,
-        text,
-        timestamp: timestamp || new Date()
-      });
-      await newMessage.save();
-
-      // Broadcast to other connected devices (sender already rendered optimistically)
-      socket.broadcast.emit('receive_message', newMessage);
-    } catch (err) {
-      console.error('Error saving direct message:', err);
-    }
-  });
-
-  // Join a specific contract room
-  socket.on('join_contract_room', (contractId) => {
-    socket.join(contractId);
-    console.log(`User joined contract room: ${contractId}`);
-  });
-
-  // Handle real-time contract messages
-  socket.on('send_contract_message', async (data) => {
-    try {
-      const { contractId, senderId, senderName, text } = data;
-      const newMessage = new Message({ contractId, senderId, senderName, text });
-      await newMessage.save();
-
-      // Broadcast to everyone in that contract room
-      io.to(contractId).emit('receive_contract_message', newMessage);
-    } catch (err) {
-      console.error('Error saving contract message:', err);
-    }
-  });
-
-  socket.on('send_notification', async (data) => {
-    try {
-      const newNotif = new Notification(data);
-      await newNotif.save();
-      io.emit(`notification_${data.userId}`, newNotif);
-    } catch (err) {
-      console.error('Error saving real-time notification:', err);
-    }
-  });
-
-  socket.on('disconnect', () => {
-    console.log(`User disconnected: ${socket.id}`);
-  });
-});
-
-server.listen(PORT, () => {
-  console.log(`YuFon-ProLink server running on port ${PORT} with Contract Chat & Cloudinary support`);
-});
+// 12. Alternative Profile Update Endpoint
+app.put('/api/users/profile/:id', upload.fields(
