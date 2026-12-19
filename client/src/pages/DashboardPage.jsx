@@ -289,4 +289,36 @@ export default function DashboardPage() {
                             <DollarSign className="h-3.5 w-3.5 text-slate-400" /> {prop.bidAmount || prop.budget}
                           </span>
                           <span className="text-slate-400 flex items-center gap-1">
-                            <Calendar className="h-3.5 w-3.
+                            <Calendar className="h-3.5 w-3.5 text-slate-500" /> {prop.deliveryTime || prop.timeline}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-12 bg-[#0A0D14]/50 border border-slate-800/80 rounded-2xl p-6">
+                    <Briefcase className="h-10 w-10 text-slate-600 mx-auto mb-2" />
+                    <p className="text-sm font-bold text-slate-300">{lang === 'fr' ? 'Aucune proposition enregistrée' : 'No proposals recorded yet'}</p>
+                    <p className="text-xs text-slate-500 mt-1 mb-4">Browse open job listings to submit a proposal or review incoming ones.</p>
+                    <Link to="/find-jobs" className="inline-flex items-center gap-1.5 bg-teal-600 text-white font-bold px-4 py-2 rounded-xl text-xs hover:bg-teal-500 transition">
+                      Find Jobs <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                )}
+              </div>
+
+              <div className="mt-6 pt-4 border-t border-slate-800 text-center">
+                <Link to="/projects" className="text-xs font-bold text-teal-400 hover:text-teal-300 transition">
+                  Go to Projects, Status Updates & Receipts &rarr;
+                </Link>
+              </div>
+            </div>
+
+          </div>
+        )}
+
+      </div>
+      <Footer />
+    </div>
+  );
+}

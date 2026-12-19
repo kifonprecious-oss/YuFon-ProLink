@@ -8,13 +8,20 @@ import {
 import { Link, useNavigate } from 'react-router-dom';
 import { API_BASE_URL } from '../config';
 
+function extractNumericAmount(raw) {
+  if (!raw) return '';
+  const digits = String(raw).replace(/[^0-9]/g, '');
+  return digits || '';
+}
+
 export default function MyJobsPage() {
   const { lang } = useLanguage();
   const navigate = useNavigate();
-  const [activeTab, setActiveTab] = useState('posted'); // 'posted' or 'applied'
+  const [activeTab, setActiveTab] = useState('posted');
   const [postedJobs, setPostedJobs] = useState([]);
   const [incomingProposals, setIncomingProposals] = useState([]);
   const [appliedGigs, setAppliedGigs] = useState([]);
+  const [offerAmounts, setOfferAmounts] = useState({});
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState('');
 
@@ -52,6 +59,15 @@ export default function MyJobsPage() {
           (p.jobId && myPostedIds.has(String(p.jobId)))
       );
 
+      const initialAmounts = {};
+      receivedForMyJobs.forEach((p) => {
+        const pid = p._id || p.id;
+        if (pid) {
+          initialAmounts[pid] = extractNumericAmount(p.bidAmount);
+        }
+      });
+      setOfferAmounts((prev) => ({ ...initialAmounts, ...prev }));
+
       const mySubmitted = allProposals.filter(
         (p) => currentUserId && p.professionalId === currentUserId
       );
@@ -76,6 +92,17 @@ export default function MyJobsPage() {
   const handleOfferJob = async (proposal) => {
     const pid = proposal._id || proposal.id;
     if (!pid) return;
+
+    const enteredAmount = Number(offerAmounts[pid]);
+    if (!enteredAmount || enteredAmount <= 0) {
+      alert(
+        lang === 'fr'
+          ? 'Veuillez saisir le montant convenu (en XAF) avant d’offrir le poste.'
+          : 'Please enter the agreed amount (in XAF) before offering the job.'
+      );
+      return;
+    }
+
     setActionId(pid);
     try {
       const res = await fetch(`${API_BASE_URL}/api/proposals/${pid}/approve`, {
@@ -83,19 +110,17 @@ export default function MyJobsPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           clientId: currentUserId || proposal.clientId,
-          clientName: currentUserName
+          clientName: currentUserName,
+          agreedAmount: enteredAmount
         })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to offer job');
 
-      await loadJobRecords();
-      alert(
-        lang === 'fr'
-          ? `Offre envoyée à ${proposal.professionalName} ! Le projet est maintenant créé dans vos Projets.`
-          : `Job offered to ${proposal.professionalName}! The project is now created under Projects.`
-      );
-      navigate('/projects');
+      // Redirect straight to the project page without a popup alert
+      navigate('/projects', {
+        state: { contractId: data.contract?._id || data.contract?.id || '' }
+      });
     } catch (err) {
       alert(err.message);
     } finally {
@@ -136,8 +161,8 @@ export default function MyJobsPage() {
             </h1>
             <p className="text-slate-300 text-xs mt-1.5 max-w-xl leading-relaxed">
               {lang === 'fr'
-                ? 'Consultez les candidatures reçues sur vos offres, attribuez le projet ou suivez vos candidatures envoyées.'
-                : 'Review proposals on jobs you posted to offer the job and start a project, or track proposals you submitted.'}
+                ? 'Consultez les candidatures reçues, fixez le montant convenu et attribuez le projet.'
+                : 'Review proposals on jobs you posted, set the agreed amount, and offer the job to go straight to your project.'}
             </p>
           </div>
 
@@ -196,7 +221,6 @@ export default function MyJobsPage() {
           </button>
         </div>
 
-        {/* Loading State */}
         {loading ? (
           <div className="text-center py-20 text-slate-400 text-sm bg-[#111622]/40 rounded-3xl border border-slate-800">
             <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-emerald-400 mx-auto mb-3"></div>
@@ -204,7 +228,6 @@ export default function MyJobsPage() {
           </div>
         ) : (
           <div className="space-y-8">
-            {/* TAB 1: POSTED JOBS & INCOMING PROPOSALS (CLIENT VIEW) */}
             {activeTab === 'posted' && (
               <div className="space-y-8">
                 {/* Incoming Proposals Inbox */}
@@ -234,7 +257,7 @@ export default function MyJobsPage() {
                               <p className="text-xs text-slate-300">
                                 {lang === 'fr' ? 'Professionnel :' : 'Professional:'}{' '}
                                 <strong className="text-emerald-300">{prop.professionalName || 'Professional'}</strong> •{' '}
-                                {lang === 'fr' ? 'Tarif :' : 'Bid:'}{' '}
+                                {lang === 'fr' ? 'Offre proposée :' : 'Pro Bid:'}{' '}
                                 <strong className="text-white">{prop.bidAmount}</strong> •{' '}
                                 {prop.deliveryTime}
                               </p>
@@ -254,13 +277,25 @@ export default function MyJobsPage() {
 
                               {!isDecided ? (
                                 <>
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    value={offerAmounts[pid] ?? ''}
+                                    onChange={(e) =>
+                                      setOfferAmounts((prev) => ({ ...prev, [pid]: e.target.value }))
+                                    }
+                                    placeholder={lang === 'fr' ? 'Montant convenu (XAF)' : 'Agreed Amount (XAF)'}
+                                    className="w-44 bg-[#111622] border border-slate-700 focus:border-emerald-400 focus:outline-none rounded-xl px-3 py-2 text-xs text-white"
+                                  />
                                   <button
                                     disabled={busy}
                                     onClick={() => handleOfferJob(prop)}
                                     className="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs transition inline-flex items-center gap-1"
                                   >
                                     <Check className="h-3.5 w-3.5" />
-                                    {lang === 'fr' ? 'Offrir le Poste' : 'Offer Job'}
+                                    {busy
+                                      ? (lang === 'fr' ? 'Attribution...' : 'Offering...')
+                                      : (lang === 'fr' ? 'Offrir le Poste' : 'Offer Job')}
                                   </button>
                                   <button
                                     disabled={busy}
@@ -274,6 +309,7 @@ export default function MyJobsPage() {
                               ) : (
                                 <Link
                                   to="/projects"
+                                  state={{ contractId: prop.contractId || '' }}
                                   className="bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1"
                                 >
                                   {lang === 'fr' ? 'Voir Projet' : 'View Project'} <ArrowRight className="h-3.5 w-3.5" />
@@ -342,7 +378,6 @@ export default function MyJobsPage() {
               </div>
             )}
 
-            {/* TAB 2: APPLIED GIGS (PROFESSIONAL VIEW) */}
             {activeTab === 'applied' && (
               <div>
                 {appliedGigs.length > 0 ? (

@@ -1,130 +1,121 @@
 import React, { useState } from 'react';
-import { X, ShieldCheck, Smartphone, Loader2 } from 'lucide-react';
+import { ShieldCheck, X } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 export default function EscrowPaymentModal({ contract, onClose, onSuccess }) {
-  const [paymentMethod, setPaymentMethod] = useState('MTN MoMo');
+  const [amount, setAmount] = useState('');
+  const [provider, setProvider] = useState('MTN MoMo');
   const [phone, setPhone] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const handleFundEscrow = async (e) => {
+  const handleFund = async (e) => {
     e.preventDefault();
-    if (!phone.trim()) {
-      setError('Please enter your mobile money phone number.');
+    const numericAmount = Number(amount);
+    if (!numericAmount || numericAmount <= 0) {
+      setError('Enter the amount in XAF you want to fund.');
       return;
     }
-    setLoading(true);
-    setError('');
+    if (!phone.trim()) {
+      setError('Enter your Mobile Money number.');
+      return;
+    }
 
+    setSaving(true);
+    setError('');
     try {
       const res = await fetch(`${API_BASE_URL}/api/contracts/${contract._id}/fund-escrow`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paymentMethod, paymentPhone: phone })
+        body: JSON.stringify({
+          paymentMethod: provider,
+          paymentPhone: phone.trim(),
+          amount: numericAmount
+        })
       });
       const data = await res.json();
-
-      if (res.ok) {
-        onSuccess(data.contract);
-      } else {
-        setError(data.error || 'Failed to fund escrow.');
-      }
+      if (!res.ok) throw new Error(data.error || 'Could not fund escrow.');
+      onSuccess?.(data.contract || data);
     } catch (err) {
-      setError('Network error. Please check your connection.');
+      setError(err.message);
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="bg-[#111622] border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl relative">
-        <button 
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+      <div className="bg-[#111622] border border-slate-800 rounded-3xl max-w-md w-full p-6 relative space-y-4">
+        <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 text-slate-400 hover:text-white bg-slate-800/50 p-2 rounded-full"
+          className="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5"
+          aria-label="Close"
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="flex items-center gap-2 mb-3">
-          <div className="bg-emerald-500/10 p-2 rounded-xl text-emerald-400 border border-emerald-500/30">
-            <ShieldCheck className="h-5 w-5" />
-          </div>
-          <h3 className="text-lg font-bold text-white">Fund Secure Escrow</h3>
+        <div className="flex items-center gap-2.5">
+          <ShieldCheck className="h-5 w-5 text-emerald-400" />
+          <h2 className="text-lg font-black text-white">Fund Escrow</h2>
         </div>
 
-        <p className="text-xs text-slate-400 mb-6">
-          Deposit funds securely for <span className="text-white font-semibold">{contract.projectTitle}</span> via local Mobile Money. Funds remain locked until work is completed and approved.
+        <p className="text-xs text-slate-400">
+          Project: <strong className="text-slate-200">{contract?.projectTitle}</strong>
         </p>
 
-        <div className="bg-[#0A0D14] p-4 rounded-2xl border border-slate-800 mb-6 flex justify-between items-center">
-          <span className="text-xs text-slate-400">Total Escrow Amount:</span>
-          <span className="text-emerald-400 font-black text-base">{contract.agreedAmount?.toLocaleString()} XAF</span>
-        </div>
-
-        {error && (
-          <div className="mb-4 bg-red-500/10 border border-red-500/30 text-red-400 text-xs p-3 rounded-xl">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleFundEscrow} className="space-y-4">
+        <form onSubmit={handleFund} className="space-y-3">
           <div>
-            <label className="block text-xs text-slate-400 mb-2 font-medium">Select Provider</label>
-            <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-bold text-slate-300 mb-1">Amount (XAF)</label>
+            <input
+              type="number"
+              min="1"
+              step="any"
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              placeholder="Type any amount, e.g. 10000000"
+              className="w-full bg-[#0A0D14] border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-emerald-400 focus:outline-none focus:border-emerald-400"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            {['MTN MoMo', 'Orange Money'].map((method) => (
               <button
+                key={method}
                 type="button"
-                onClick={() => setPaymentMethod('MTN MoMo')}
-                className={`py-3 px-4 rounded-xl border text-xs font-bold transition ${
-                  paymentMethod === 'MTN MoMo'
-                    ? 'bg-yellow-500/20 border-yellow-500 text-yellow-400'
+                onClick={() => setProvider(method)}
+                className={`py-2.5 rounded-xl text-xs font-bold border ${
+                  provider === method
+                    ? 'bg-emerald-500/15 border-emerald-400 text-emerald-300'
                     : 'bg-[#0A0D14] border-slate-800 text-slate-400'
                 }`}
               >
-                MTN Mobile Money
+                {method}
               </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('Orange Money')}
-                className={`py-3 px-4 rounded-xl border text-xs font-bold transition ${
-                  paymentMethod === 'Orange Money'
-                    ? 'bg-orange-500/20 border-orange-500 text-orange-400'
-                    : 'bg-[#0A0D14] border-slate-800 text-slate-400'
-                }`}
-              >
-                Orange Money
-              </button>
-            </div>
+            ))}
           </div>
 
           <div>
-            <label className="block text-xs text-slate-400 mb-2 font-medium">Mobile Account Phone Number</label>
-            <div className="relative">
-              <Smartphone className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
-              <input
-                type="text"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="e.g. 671236011"
-                className="w-full bg-[#0A0D14] border border-slate-700 rounded-xl pl-10 pr-4 py-3 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-emerald-400"
-                required
-              />
-            </div>
+            <label className="block text-xs font-bold text-slate-300 mb-1">Phone Number</label>
+            <input
+              type="tel"
+              required
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="e.g. 671236011"
+              className="w-full bg-[#0A0D14] border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none focus:border-emerald-400"
+            />
           </div>
+
+          {error && <p className="text-xs text-red-300">{error}</p>}
 
           <button
             type="submit"
-            disabled={loading}
-            className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold py-3.5 rounded-xl text-xs transition shadow-lg flex items-center justify-center gap-2 mt-4"
+            disabled={saving}
+            className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-extrabold py-3 rounded-xl text-xs"
           >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" /> Processing USSD Push...
-              </>
-            ) : (
-              'Confirm & Authorize Escrow Deposit'
-            )}
+            {saving ? 'Funding...' : 'Fund Escrow'}
           </button>
         </form>
       </div>
