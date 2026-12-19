@@ -1107,6 +1107,3 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`YuFon-ProLink server running on port ${PORT}`);
 });
-```[cite: 9]
-
-Reply **done** once you paste this into `server/server.js` and push, and we will move to the standalone receipt print/download modal and `pending_prompt` handling on the frontend.
