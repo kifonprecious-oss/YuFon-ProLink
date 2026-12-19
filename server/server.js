@@ -7,6 +7,7 @@ const multer = require('multer');
 const cloudinary = require('cloudinary').v2;
 const { CloudinaryStorage } = require('multer-storage-cloudinary');
 require('dotenv').config();
+const { flwRequest, normalizeCmPhone, verifyFlutterwaveWebhook } = require('./flutterwave');
 
 const app = express();
 const server = http.createServer(app);
@@ -17,7 +18,15 @@ const io = new Server(server, {
   }
 });
 
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      if (req.originalUrl === '/api/webhooks/flutterwave') {
+        req.rawBody = buf;
+      }
+    }
+  })
+);
 app.use(cors());
 
 // Root Health-Check Route (Fixes UptimeRobot 404 error and keeps Render awake)
@@ -244,7 +253,6 @@ app.post('/api/register', async (req, res) => {
     if (!password) return res.status(400).json({ error: 'Password is required' });
     const existingUser = await User.findOne({ email });
     if (existingUser) return res.status(400).json({ error: 'Email already registered' });
-
     const newUser = new User({
       name, email, password, role, location, phone,
       category: category || 'Technical & Engineering Services',
@@ -400,7 +408,6 @@ app.post('/api/proposals/:id/approve', async (req, res) => {
   try {
     const proposal = await Proposal.findById(req.params.id);
     if (!proposal) return res.status(404).json({ error: 'Proposal not found' });
-
     let jobDoc = null;
     if (proposal.jobId && mongoose.Types.ObjectId.isValid(proposal.jobId)) {
       jobDoc = await ServiceRequest.findById(proposal.jobId);
@@ -409,7 +416,6 @@ app.post('/api/proposals/:id/approve', async (req, res) => {
     const clientName = req.body.clientName || proposal.clientName || (jobDoc && jobDoc.clientName) || 'Client';
     const agreedAmount = parseAmountXaf(req.body.agreedAmount ?? proposal.bidAmount ?? (jobDoc && jobDoc.budget), 0);
     const projectTitle = req.body.projectTitle || proposal.jobTitle || (jobDoc && (jobDoc.title || jobDoc.projectTitle)) || 'Awarded Project';
-
     const initialAudit = [
       {
         action: 'PROPOSAL_SUBMITTED',
@@ -426,7 +432,6 @@ app.post('/api/proposals/:id/approve', async (req, res) => {
         details: `Awarded "${projectTitle}" (${agreedAmount.toLocaleString()} XAF).`
       }
     ];
-
     const contract = new Contract({
       proposalId: String(proposal._id),
       jobId: proposal.jobId,
@@ -446,18 +451,15 @@ app.post('/api/proposals/:id/approve', async (req, res) => {
     });
     contract.projectSummary = buildProjectSummaryText(contract);
     await contract.save();
-
     proposal.status = 'Accepted';
     proposal.contractId = String(contract._id);
     await proposal.save();
-
     if (jobDoc) {
       jobDoc.status = 'Awarded';
       jobDoc.professionalId = proposal.professionalId;
       jobDoc.professionalName = proposal.professionalName;
       await jobDoc.save();
     }
-
     if (proposal.professionalId) {
       const notif = new Notification({
         userId: proposal.professionalId,
@@ -540,23 +542,21 @@ app.post('/api/contracts', async (req, res) => {
   }
 });
 
-// Client Sets or Updates Agreed Amount (any positive XAF amount)
+// Set or Update Agreed Amount (any positive XAF amount)
 app.put('/api/contracts/:id/agreed-amount', async (req, res) => {
   try {
-    const { agreedAmount, actorId, actorName } = req.body;
+    const { agreedAmount, actorId, actorName, actorRole } = req.body;
     const numericAmount = parseAmountXaf(agreedAmount, 0);
     if (numericAmount <= 0) return res.status(400).json({ error: 'Please enter a valid amount in XAF.' });
-
     const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
-
     const prev = Number(contract.agreedAmount || 0);
     contract.agreedAmount = numericAmount;
     contract.auditTrail.push({
       action: 'AGREED_AMOUNT_UPDATED',
-      actorId: actorId || contract.clientId,
-      actorName: actorName || contract.clientName,
-      actorRole: 'client',
+      actorId: actorId || contract.professionalId || contract.clientId,
+      actorName: actorName || contract.professionalName || contract.clientName,
+      actorRole: actorRole || 'professional',
       details: `Agreed amount changed from ${prev.toLocaleString()} XAF to ${numericAmount.toLocaleString()} XAF.`
     });
     contract.projectSummary = buildProjectSummaryText(contract);
@@ -574,7 +574,6 @@ app.put('/api/contracts/:id/status', async (req, res) => {
     if (!['Ongoing', 'Completed'].includes(workStatus)) return res.status(400).json({ error: 'workStatus must be Ongoing or Completed' });
     const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
-
     contract.workStatus = workStatus;
     if (statusNote !== undefined) contract.lastStatusNote = statusNote;
     if (workStatus === 'Completed' && !contract.completedAt) contract.completedAt = new Date();
@@ -587,7 +586,6 @@ app.put('/api/contracts/:id/status', async (req, res) => {
     });
     contract.projectSummary = buildProjectSummaryText(contract);
     await contract.save();
-
     if (contract.clientId) {
       const notif = new Notification({
         userId: contract.clientId,
@@ -603,47 +601,129 @@ app.put('/api/contracts/:id/status', async (req, res) => {
   }
 });
 
-// Fund Escrow (Requires exact client-entered amount)
+// Fund Escrow via Flutterwave v4 Mobile Money (Pending until webhook confirms)
 app.put('/api/contracts/:id/fund-escrow', async (req, res) => {
   try {
-    const { paymentMethod, paymentPhone, amount } = req.body;
+    const { paymentMethod, paymentPhone, amount, customerEmail } = req.body;
     const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
 
     const depositAmount = parseAmountXaf(amount, 0);
-    if (depositAmount <= 0) return res.status(400).json({ error: 'Please enter a valid escrow deposit amount in XAF.' });
-
-    const transactionRef = `YUFON-ESC-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-    contract.paymentMethod = paymentMethod || contract.paymentMethod || 'MTN MoMo';
-    if (paymentPhone) contract.paymentPhone = paymentPhone;
-    contract.transactionRef = transactionRef;
-    contract.escrowBalance = Number(contract.escrowBalance || 0) + depositAmount;
-    if (depositAmount > Number(contract.agreedAmount || 0)) {
-      contract.agreedAmount = contract.escrowBalance + Number(contract.releasedAmount || 0);
+    if (depositAmount <= 0) {
+      return res.status(400).json({ error: 'Please enter a valid escrow deposit amount in XAF.' });
     }
-    if (contract.escrowStatus !== 'Disputed') contract.escrowStatus = 'Funded in Escrow';
 
+    const phone = normalizeCmPhone(paymentPhone || contract.paymentPhone);
+    if (!phone) {
+      return res.status(400).json({ error: 'Please enter a valid Mobile Money phone number.' });
+    }
+
+    const network = paymentMethod === 'Orange Money' ? 'ORANGE' : 'MTN';
+    const txRef = `YUFON-ESC-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
+
+    const flwPayload = {
+      reference: txRef,
+      amount: depositAmount,
+      currency: 'XAF',
+      customer: {
+        email: customerEmail || 'client@yufon-prolink.local',
+        name: contract.clientName || 'Client',
+        phone_number: phone
+      },
+      payment_method: {
+        mobile_money: {
+          country_code: 'CM',
+          network,
+          phone_number: phone
+        }
+      }
+    };
+
+    const flwPath = process.env.FLW_MM_CHARGE_PATH || '/charges';
+    const flwResponse = await flwRequest(flwPath, {
+      method: 'POST',
+      body: JSON.stringify(flwPayload)
+    });
+
+    contract.paymentMethod = paymentMethod || 'MTN MoMo';
+    contract.paymentPhone = phone;
+    contract.transactionRef = txRef;
     contract.auditTrail.push({
-      action: 'ESCROW_FUNDED',
+      action: 'ESCROW_PROMPT_SENT',
       actorId: contract.clientId,
       actorName: contract.clientName,
       actorRole: 'client',
-      details: `Funded ${depositAmount.toLocaleString()} XAF via ${contract.paymentMethod} (Ref: ${transactionRef}).`
+      details: `Requested ${depositAmount.toLocaleString()} XAF via ${contract.paymentMethod} (${phone}). Ref: ${txRef}. Awaiting phone approval.`
     });
     contract.projectSummary = buildProjectSummaryText(contract);
     await contract.save();
 
-    const notif = new Notification({
-      userId: contract.professionalId,
-      title: 'Escrow Funded!',
-      message: `${contract.clientName} funded ${depositAmount.toLocaleString()} XAF for "${contract.projectTitle}".`
+    return res.status(202).json({
+      status: 'pending_prompt',
+      message: 'Payment prompt sent. Approve on your phone to lock funds in escrow.',
+      txRef,
+      contract,
+      flutterwave: flwResponse?.data || flwResponse
     });
-    await notif.save();
-    io.emit(`notification_${contract.professionalId}`, notif);
-
-    res.json({ message: 'Escrow funded successfully', contract });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    return res.status(502).json({ error: error.message || 'Mobile money charge failed.' });
+  }
+});
+
+// Flutterwave Webhook Endpoint (Credits escrowBalance after confirmed payment)
+app.post('/api/webhooks/flutterwave', async (req, res) => {
+  try {
+    const sig = req.headers['verif-hash'] || req.headers['flutterwave-signature'];
+    if (process.env.FLW_WEBHOOK_SECRET && !verifyFlutterwaveWebhook(req.rawBody, sig)) {
+      return res.status(401).json({ error: 'Invalid webhook signature' });
+    }
+
+    const payload = req.body || {};
+    const data = payload.data || payload;
+    const txRef = data.reference || data.tx_ref;
+    const status = String(data.status || '').toLowerCase();
+    const paidAmount = parseAmountXaf(data.amount, 0);
+
+    if (!txRef || !['successful', 'succeeded', 'completed'].includes(status)) {
+      return res.status(200).json({ received: true });
+    }
+
+    const contract = await Contract.findOne({ transactionRef: txRef });
+    if (!contract) return res.status(200).json({ received: true });
+
+    const alreadyCredited = (contract.auditTrail || []).some(
+      (e) => e.action === 'ESCROW_FUNDED' && e.details.includes(txRef)
+    );
+    if (alreadyCredited) return res.status(200).json({ received: true });
+
+    const credit = paidAmount > 0 ? paidAmount : parseAmountXaf(req.body.pendingAmount, 0);
+    if (credit > 0) {
+      contract.escrowBalance = Number(contract.escrowBalance || 0) + credit;
+      if (contract.escrowStatus !== 'Disputed') contract.escrowStatus = 'Funded in Escrow';
+      contract.auditTrail.push({
+        action: 'ESCROW_FUNDED',
+        actorId: contract.clientId,
+        actorName: contract.clientName,
+        actorRole: 'client',
+        details: `Confirmed ${credit.toLocaleString()} XAF in escrow (Ref: ${txRef}).`
+      });
+      contract.projectSummary = buildProjectSummaryText(contract);
+      await contract.save();
+
+      if (contract.professionalId) {
+        const notif = new Notification({
+          userId: contract.professionalId,
+          title: 'Escrow Funded!',
+          message: `${contract.clientName} funded ${credit.toLocaleString()} XAF for "${contract.projectTitle}".`
+        });
+        await notif.save();
+        io.emit(`notification_${contract.professionalId}`, notif);
+      }
+    }
+
+    return res.status(200).json({ received: true });
+  } catch (error) {
+    return res.status(500).json({ error: error.message });
   }
 });
 
@@ -653,22 +733,18 @@ app.put('/api/contracts/:id/release-escrow', async (req, res) => {
     const { amount, notes } = req.body || {};
     const contract = await Contract.findById(req.params.id);
     if (!contract) return res.status(404).json({ error: 'Contract not found' });
-
     const availableEscrow = Number(contract.escrowBalance || 0);
     const releaseAmount = amount !== undefined && amount !== null && amount !== ''
       ? parseAmountXaf(amount, availableEscrow)
       : availableEscrow;
-
     if (releaseAmount <= 0) return res.status(400).json({ error: 'No funds available in escrow to release.' });
     if (releaseAmount > availableEscrow) {
       return res.status(400).json({ error: `Release amount exceeds available escrow (${availableEscrow.toLocaleString()} XAF).` });
     }
-
     const remainingEscrow = availableEscrow - releaseAmount;
     const isFullRelease = remainingEscrow === 0;
     const txRef = `YUFON-REL-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
     const receiptNumber = `RCP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(100000 + Math.random() * 900000)}`;
-
     contract.escrowBalance = remainingEscrow;
     contract.releasedAmount = Number(contract.releasedAmount || 0) + releaseAmount;
     contract.transactionRef = txRef;
@@ -677,7 +753,6 @@ app.put('/api/contracts/:id/release-escrow', async (req, res) => {
       contract.status = 'Completed';
       if (!contract.completedAt) contract.completedAt = new Date();
     }
-
     const receipt = new Receipt({
       receiptNumber,
       contractId: String(contract._id),
@@ -697,7 +772,6 @@ app.put('/api/contracts/:id/release-escrow', async (req, res) => {
       copiesSavedFor: ['client', 'professional']
     });
     await receipt.save();
-
     contract.auditTrail.push({
       action: 'ESCROW_RELEASED_RECEIPT_ISSUED',
       actorId: contract.clientId,
@@ -707,7 +781,6 @@ app.put('/api/contracts/:id/release-escrow', async (req, res) => {
     });
     contract.projectSummary = buildProjectSummaryText(contract);
     await contract.save();
-
     res.json({ message: 'Funds released and receipt saved', contract, receipt });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -846,7 +919,6 @@ app.post('/api/reviews', async (req, res) => {
     }
     const existingReview = await Review.findOne({ contractId });
     if (existingReview) return res.status(400).json({ error: 'A review has already been submitted for this contract.' });
-
     const newReview = new Review({ contractId, professionalId, clientId, clientName: clientName || 'Client', rating, comment });
     await newReview.save();
     res.status(201).json({ message: 'Review submitted successfully', review: newReview });
@@ -1035,3 +1107,6 @@ io.on('connection', (socket) => {
 server.listen(PORT, () => {
   console.log(`YuFon-ProLink server running on port ${PORT}`);
 });
+```[cite: 9]
+
+Reply **done** once you paste this into `server/server.js` and push, and we will move to the standalone receipt print/download modal and `pending_prompt` handling on the frontend.
