@@ -93,6 +93,11 @@ export default function MyJobsPage() {
     const pid = proposal._id || proposal.id;
     if (!pid) return;
 
+    if (proposal.status === 'Accepted' || proposal.status === 'Offered') {
+      navigate('/projects', { state: { contractId: proposal.contractId || '' } });
+      return;
+    }
+
     const enteredAmount = Number(offerAmounts[pid]);
     if (!enteredAmount || enteredAmount <= 0) {
       alert(
@@ -117,7 +122,6 @@ export default function MyJobsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Failed to offer job');
 
-      // Redirect straight to the project page without a popup alert
       navigate('/projects', {
         state: { contractId: data.contract?._id || data.contract?.id || '' }
       });
