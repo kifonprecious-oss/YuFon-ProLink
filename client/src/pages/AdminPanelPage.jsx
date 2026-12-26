@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { 
   ShieldCheck, CheckCircle, AlertTriangle, Users, Search, 
   LayoutDashboard, UserCheck, FolderKanban, MessageSquareWarning, 
-  CreditCard, FileBarChart, ShieldAlert, Activity, ArrowRight, XCircle 
+  FileBarChart, ShieldAlert, Activity
 } from 'lucide-react';
 import { useLanguage } from '../context/LanguageContext';
 import Footer from '../components/Footer';
@@ -11,7 +11,7 @@ import { API_BASE_URL } from '../config';
 export default function AdminPanelPage() {
   const { lang } = useLanguage();
   const [users, setUsers] = useState([]);
-  const [activeTab, setActiveTab] = useState('users'); // 'dashboard', 'users', 'verification', 'categories', 'complaints', 'transactions', 'reports', 'security'
+  const [activeTab, setActiveTab] = useState('users'); // 'dashboard', 'users', 'verification', 'categories', 'complaints', 'reports', 'security'
   const [filter, setFilter] = useState('pending'); // 'pending', 'approved', 'all'
   const [searchTerm, setSearchTerm] = useState('');
   const [loading, setLoading] = useState(true);
@@ -130,24 +130,17 @@ export default function AdminPanelPage() {
             </button>
 
             <button 
-              onClick={() => setActiveTab('transactions')} 
-              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${activeTab === 'transactions' ? 'bg-amber-500 text-slate-950 shadow-lg' : 'text-slate-300 hover:bg-slate-800/60'}`}
-            >
-              <CreditCard className="h-4 w-4" /> 6. Monitor Transactions
-            </button>
-
-            <button 
               onClick={() => setActiveTab('reports')} 
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${activeTab === 'reports' ? 'bg-amber-500 text-slate-950 shadow-lg' : 'text-slate-300 hover:bg-slate-800/60'}`}
             >
-              <FileBarChart className="h-4 w-4" /> 7. Generate Reports
+              <FileBarChart className="h-4 w-4" /> 6. Generate Reports
             </button>
 
             <button 
               onClick={() => setActiveTab('security')} 
               className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-bold transition ${activeTab === 'security' ? 'bg-amber-500 text-slate-950 shadow-lg' : 'text-slate-300 hover:bg-slate-800/60'}`}
             >
-              <ShieldAlert className="h-4 w-4" /> 8. Platform Security
+              <ShieldAlert className="h-4 w-4" /> 7. Platform Security
             </button>
           </div>
 
@@ -335,18 +328,7 @@ export default function AdminPanelPage() {
               </div>
             )}
 
-            {/* TAB 6: TRANSACTIONS */}
-            {activeTab === 'transactions' && (
-              <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
-                <h3 className="text-base font-bold text-amber-300">Monitor Platform Transactions</h3>
-                <p className="text-xs text-slate-400">Inspect escrow payments, commission deductions, and service milestone payouts.</p>
-                <div className="p-8 text-center text-slate-400 text-xs bg-slate-950 rounded-xl border border-slate-800">
-                  Transaction ledger is up to date. No flagged payments.
-                </div>
-              </div>
-            )}
-
-            {/* TAB 7: REPORTS */}
+            {/* TAB 6: REPORTS */}
             {activeTab === 'reports' && (
               <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
                 <h3 className="text-base font-bold text-amber-300">Generate Analytics & Insights Reports</h3>
@@ -357,7 +339,7 @@ export default function AdminPanelPage() {
               </div>
             )}
 
-            {/* TAB 8: SECURITY */}
+            {/* TAB 7: SECURITY */}
             {activeTab === 'security' && (
               <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-4">
                 <h3 className="text-base font-bold text-amber-300">Platform Security & Fraud Detection</h3>

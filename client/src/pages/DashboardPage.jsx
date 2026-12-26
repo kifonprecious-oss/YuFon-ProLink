@@ -104,8 +104,8 @@ export default function DashboardPage() {
               </h1>
               <p className="text-slate-300 text-sm mt-2 max-w-2xl leading-relaxed">
                 {lang === 'fr'
-                  ? 'Pilotez vos offres d\'emploi, propositions, projets actifs, paiements escrow et reçus depuis un seul endroit.'
-                  : 'Monitor your posted jobs, proposals, active projects, escrow releases, and saved receipts in real time.'}
+                  ? 'Pilotez vos offres d\'emploi, propositions, projets actifs et suivis depuis un seul endroit.'
+                  : 'Monitor your posted jobs, proposals, active projects, and saved records in real time.'}
               </p>
             </div>
 
@@ -120,7 +120,7 @@ export default function DashboardPage() {
                 to="/projects"
                 className="flex-1 md:flex-initial bg-[#111622] hover:bg-slate-800 text-emerald-300 font-bold px-5 py-3 rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg transition transform hover:-translate-y-0.5 border border-emerald-700/40"
               >
-                <FolderKanban className="h-4 w-4" /> {lang === 'fr' ? 'Projets & Reçus' : 'Projects & Receipts'}
+                <FolderKanban className="h-4 w-4" /> {lang === 'fr' ? 'Projets & Dossiers' : 'Projects & Records'}
               </Link>
               <Link
                 to="/find-jobs"
@@ -309,7 +309,7 @@ export default function DashboardPage() {
 
               <div className="mt-6 pt-4 border-t border-slate-800 text-center">
                 <Link to="/projects" className="text-xs font-bold text-teal-400 hover:text-teal-300 transition">
-                  Go to Projects, Status Updates & Receipts &rarr;
+                  Go to Projects, Status Updates & Records &rarr;
                 </Link>
               </div>
             </div>

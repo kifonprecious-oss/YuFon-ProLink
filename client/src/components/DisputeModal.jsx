@@ -44,7 +44,7 @@ export default function DisputeModal({ contract, onClose, onDisputeSubmitted }) 
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-[#111622] border border-slate-800 rounded-3xl max-w-md w-full p-6 shadow-2xl relative">
-        <button 
+        <button
           onClick={onClose}
           className="absolute top-5 right-5 text-slate-400 hover:text-white bg-[#0A0D14] p-2 rounded-xl border border-slate-800"
         >
@@ -53,11 +53,11 @@ export default function DisputeModal({ contract, onClose, onDisputeSubmitted }) 
 
         <div className="mb-5">
           <span className="inline-flex items-center gap-1.5 bg-red-500/10 text-red-400 border border-red-500/30 text-[10px] font-bold px-3 py-1 rounded-full mb-2">
-            <ShieldAlert className="h-3.5 w-3.5" /> Escrow Dispute Mediation
+            <ShieldAlert className="h-3.5 w-3.5" /> Contract Dispute Mediation
           </span>
           <h2 className="text-lg font-black text-white">Raise a Contract Dispute</h2>
           <p className="text-xs text-slate-400 mt-1">
-            This will pause escrow fund release and assign an administrator to review deliverables and mediate.
+            Flag this project for an administrator to review deliverables, communication history, and resolve the issue.
           </p>
         </div>
 

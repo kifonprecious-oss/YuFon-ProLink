@@ -41,36 +41,39 @@ export default function FindJobsPage() {
   useEffect(() => {
     const fetchJobs = async () => {
       try {
-        const response = await fetch(`${API_BASE_URL}/api/requests`);
-        let backendJobs = [];
-
-        if (response.ok) {
-          const data = await response.json();
-          if (Array.isArray(data)) {
-            backendJobs = data;
-          } else if (Array.isArray(data?.requests)) {
-            backendJobs = data.requests;
-          } else if (Array.isArray(data?.data)) {
-            backendJobs = data.data;
-          }
+        const response = await fetch(`${API_BASE_URL}/api/requests`, { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
         }
 
-        const localJobsRaw = JSON.parse(localStorage.getItem('clientRequests') || '[]');
-        const localJobs = Array.isArray(localJobsRaw) ? localJobsRaw : [];
+        const data = await response.json();
+        const backendJobs = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.requests)
+            ? data.requests
+            : Array.isArray(data?.data)
+              ? data.data
+              : [];
 
-        const allJobsMap = new Map();
-        [...backendJobs, ...localJobs].forEach((job, idx) => {
-          if (!job) return;
-          const key = job._id || job.id || `job-${idx}-${job.title || job.projectTitle || 'item'}`;
-          allJobsMap.set(key, { ...job, _resolvedId: job._id || job.id || key });
-        });
+        const normalized = backendJobs
+          .filter((job) => job && String(job.status || 'Active').toLowerCase() !== 'closed')
+          .map((job, idx) => ({
+            ...job,
+            _resolvedId: job._id || job.id || `job-${idx}`
+          }));
 
-        setJobs(Array.from(allJobsMap.values()));
+        setJobs(normalized);
       } catch (err) {
         console.warn('Backend server unreachable, loading from local storage cache:', err);
         try {
           const localJobsRaw = JSON.parse(localStorage.getItem('clientRequests') || '[]');
-          setJobs(Array.isArray(localJobsRaw) ? localJobsRaw : []);
+          const localJobs = Array.isArray(localJobsRaw) ? localJobsRaw : [];
+          setJobs(
+            localJobs.map((job, idx) => ({
+              ...job,
+              _resolvedId: job._id || job.id || `local-${idx}`
+            }))
+          );
         } catch {
           setJobs([]);
         }

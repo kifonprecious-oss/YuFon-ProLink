@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ShieldAlert, CheckCircle2, RotateCcw, AlertTriangle, User, DollarSign, Loader2, FileText } from 'lucide-react';
+import { ShieldAlert, CheckCircle2, Loader2, FileText } from 'lucide-react';
 import { API_BASE_URL } from '../config';
 
 export default function AdminDisputesPanel() {
@@ -10,12 +10,12 @@ export default function AdminDisputesPanel() {
 
   const fetchContracts = () => {
     fetch(`${API_BASE_URL}/api/contracts`)
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (Array.isArray(data)) setContracts(data);
         setLoading(false);
       })
-      .catch(err => {
+      .catch((err) => {
         console.error('Error fetching contracts for dispute management:', err);
         setLoading(false);
       });
@@ -56,7 +56,13 @@ export default function AdminDisputesPanel() {
     }
   };
 
-  const disputedContracts = contracts.filter(c => c.escrowStatus === 'Disputed' || c.escrowStatus === 'Funded in Escrow' || c.escrowStatus === 'Unfunded');
+  const isDisputed = (c) =>
+    c.status === 'Disputed' ||
+    c.workStatus === 'Disputed' ||
+    c.paymentStatus === 'Disputed' ||
+    c.escrowStatus === 'Disputed';
+
+  const disputedContracts = contracts.filter(isDisputed);
 
   return (
     <div className="bg-[#111622] border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl space-y-6">
@@ -65,11 +71,13 @@ export default function AdminDisputesPanel() {
           <span className="inline-flex items-center gap-1.5 bg-red-500/10 text-red-400 border border-red-500/30 text-[10px] font-bold px-3 py-1 rounded-full mb-2">
             <ShieldAlert className="h-3.5 w-3.5" /> Admin Mediation Center
           </span>
-          <h2 className="text-xl font-black text-white">Contract Disputes & Escrow Control</h2>
-          <p className="text-xs text-slate-400 mt-1">Review flagged projects, evaluate justifications, and execute binding escrow payouts or refunds.</p>
+          <h2 className="text-xl font-black text-white">Contract Disputes Control</h2>
+          <p className="text-xs text-slate-400 mt-1">
+            Review flagged projects, evaluate justifications, and record binding mediation outcomes.
+          </p>
         </div>
         <span className="bg-slate-800 text-slate-300 px-3 py-1.5 rounded-xl text-xs font-bold">
-          {disputedContracts.length} Active Records
+          {disputedContracts.length} Flagged Records
         </span>
       </div>
 
@@ -86,12 +94,8 @@ export default function AdminDisputesPanel() {
                   <span className="text-emerald-400 font-bold text-xs">Ref: {contract._id}</span>
                   <h3 className="text-white font-bold text-base mt-0.5">{contract.projectTitle}</h3>
                 </div>
-                <span className={`text-[11px] font-bold px-3 py-1 rounded-full border ${
-                  contract.escrowStatus === 'Disputed' 
-                    ? 'bg-red-500/10 text-red-400 border-red-500/30' 
-                    : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                }`}>
-                  Status: {contract.escrowStatus}
+                <span className="text-[11px] font-bold px-3 py-1 rounded-full border bg-red-500/10 text-red-400 border-red-500/30">
+                  Status: Disputed
                 </span>
               </div>
 
@@ -105,8 +109,10 @@ export default function AdminDisputesPanel() {
                   <span className="text-teal-400 font-bold">{contract.professionalName}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block mb-0.5">Escrow Amount</span>
-                  <span className="text-emerald-400 font-black">{contract.agreedAmount?.toLocaleString()} XAF</span>
+                  <span className="text-slate-400 block mb-0.5">Agreed Scope Value</span>
+                  <span className="text-emerald-400 font-black">
+                    {Number(contract.agreedAmount || 0).toLocaleString()} XAF
+                  </span>
                 </div>
               </div>
 
@@ -117,35 +123,33 @@ export default function AdminDisputesPanel() {
                 </div>
               )}
 
-              {contract.escrowStatus === 'Disputed' && (
-                <div className="space-y-3 pt-2">
-                  <input
-                    type="text"
-                    placeholder="Enter admin resolution notes / audit trail justification..."
-                    value={adminNotes}
-                    onChange={(e) => setAdminNotes(e.target.value)}
-                    className="w-full bg-[#111622] border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
-                  />
+              <div className="space-y-3 pt-2">
+                <input
+                  type="text"
+                  placeholder="Enter admin resolution notes / audit trail justification..."
+                  value={adminNotes}
+                  onChange={(e) => setAdminNotes(e.target.value)}
+                  className="w-full bg-[#111622] border border-slate-700 rounded-xl px-4 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                />
 
-                  <div className="flex flex-col sm:flex-row items-center gap-3">
-                    <button
-                      disabled={resolvingId === contract._id}
-                      onClick={() => handleResolveDispute(contract._id, 'Released to Pro')}
-                      className="w-full sm:w-auto bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs transition shadow flex items-center justify-center gap-1.5"
-                    >
-                      <CheckCircle2 className="h-4 w-4" /> Release Funds to Professional
-                    </button>
+                <div className="flex flex-col sm:flex-row items-center gap-3">
+                  <button
+                    disabled={resolvingId === contract._id}
+                    onClick={() => handleResolveDispute(contract._id, 'Resolved in Favor of Pro')}
+                    className="w-full sm:w-auto bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs transition shadow flex items-center justify-center gap-1.5"
+                  >
+                    <CheckCircle2 className="h-4 w-4" /> Resolve for Professional
+                  </button>
 
-                    <button
-                      disabled={resolvingId === contract._id}
-                      onClick={() => handleResolveDispute(contract._id, 'Refunded')}
-                      className="w-full sm:w-auto bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs transition shadow flex items-center justify-center gap-1.5"
-                    >
-                      <RotateCcw className="h-4 w-4" /> Refund Funds to Client
-                    </button>
-                  </div>
+                  <button
+                    disabled={resolvingId === contract._id}
+                    onClick={() => handleResolveDispute(contract._id, 'Resolved in Favor of Client')}
+                    className="w-full sm:w-auto bg-slate-700 hover:bg-slate-600 text-white font-black px-4 py-2.5 rounded-xl text-xs transition shadow flex items-center justify-center gap-1.5"
+                  >
+                    Resolve for Client
+                  </button>
                 </div>
-              )}
+              </div>
             </div>
           ))}
         </div>

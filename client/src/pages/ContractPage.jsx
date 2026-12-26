@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Lock, Receipt, Printer, CheckCircle2, Pencil } from 'lucide-react';
+import { Receipt, Printer, CheckCircle2, Pencil } from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import Footer from '../components/Footer';
-import EscrowPaymentModal from '../components/EscrowPaymentModal';
 import ReceiptModal from '../components/ReceiptModal';
 import { API_BASE_URL } from '../config';
 
@@ -12,9 +11,6 @@ const formatLogLabel = (action = '') => {
     CONTRACT_AWARDED: 'Job offered & project started',
     AGREED_AMOUNT_UPDATED: 'Agreed amount updated',
     PROJECT_STATUS_UPDATED: 'Status updated',
-    ESCROW_PROMPT_SENT: 'Mobile money prompt sent',
-    ESCROW_FUNDED: 'Escrow funded',
-    ESCROW_RELEASED_RECEIPT_ISSUED: 'Money released & receipt saved',
     DISPUTE_RAISED: 'Dispute opened',
     DISPUTE_RESOLVED: 'Dispute resolved'
   };
@@ -33,12 +29,10 @@ export default function ContractPage() {
   const [selectedId, setSelectedId] = useState(initialContractId);
   const [receipts, setReceipts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [showFundModal, setShowFundModal] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState(null);
 
   const [editingAmount, setEditingAmount] = useState(false);
   const [agreedInput, setAgreedInput] = useState('');
-  const [releaseInput, setReleaseInput] = useState('');
   const [statusNote, setStatusNote] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -82,7 +76,6 @@ export default function ContractPage() {
     if (project) {
       setAgreedInput(String(project.agreedAmount ?? ''));
       setStatusNote(project.lastStatusNote || '');
-      setReleaseInput('');
       setEditingAmount(false);
     }
   }, [project?._id, project?.agreedAmount, project?.lastStatusNote]);
@@ -124,33 +117,13 @@ export default function ContractPage() {
     }
   };
 
-  const releaseMoney = async (e) => {
-    e.preventDefault();
-    const val = Number(releaseInput);
-    if (!project?._id || !val || val <= 0) return;
-    setBusy(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/contracts/${project._id}/release-escrow`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount: val })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Release failed');
-      await loadData();
-      if (data.receipt) {
-        setSelectedReceipt(data.receipt);
-      }
-    } catch (err) {
-      alert(err.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const projectReceipts = project
     ? receipts.filter((r) => r.contractId === project._id)
     : [];
+
+  const filteredLogs = (project?.auditTrail || []).filter(
+    (item) => !String(item.action || '').startsWith('ESCROW_')
+  );
 
   return (
     <div className="flex flex-col flex-grow bg-[#0A0D14] text-slate-100 justify-between min-h-screen">
@@ -194,10 +167,10 @@ export default function ContractPage() {
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4">
                   <div className="flex items-center justify-between text-xs text-slate-400 mb-1">
-                    <span>Agreed Amount</span>
+                    <span>Agreed Scope Value</span>
                     {!editingAmount && (
                       <button
                         type="button"
@@ -234,16 +207,9 @@ export default function ContractPage() {
                 </div>
 
                 <div className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4">
-                  <p className="text-xs text-slate-400 mb-1">In Escrow</p>
+                  <p className="text-xs text-slate-400 mb-1">Project Status</p>
                   <p className="text-lg font-black text-cyan-300">
-                    {Number(project.escrowBalance || 0).toLocaleString()} XAF
-                  </p>
-                </div>
-
-                <div className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4">
-                  <p className="text-xs text-slate-400 mb-1">Released</p>
-                  <p className="text-lg font-black text-white">
-                    {Number(project.releasedAmount || 0).toLocaleString()} XAF
+                    {project.workStatus || 'Ongoing'}
                   </p>
                 </div>
               </div>
@@ -269,50 +235,20 @@ export default function ContractPage() {
                   type="button"
                   disabled={busy}
                   onClick={() => updateStatus('Completed')}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-500 text-slate-950 font-extrabold"
+                  className="px-4 py-2 rounded-xl text-xs bg-emerald-500 text-slate-950 font-extrabold"
                 >
                   Finished
                 </button>
               </div>
 
-              {/* Escrow funding & release */}
-              <div className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-white">Escrow</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowFundModal(true)}
-                    className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs inline-flex items-center gap-1.5"
-                  >
-                    <Lock className="h-3.5 w-3.5" /> Fund Escrow
-                  </button>
-                </div>
-
-                <form onSubmit={releaseMoney} className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={releaseInput}
-                    onChange={(e) => setReleaseInput(e.target.value)}
-                    placeholder="Amount to release (XAF)"
-                    className="flex-grow bg-[#111622] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy || Number(project.escrowBalance || 0) <= 0}
-                    className="bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-extrabold px-4 py-2 rounded-xl text-xs"
-                  >
-                    Release Money
-                  </button>
-                </form>
-              </div>
-
               {/* Simple activity log */}
               <div className="space-y-2">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Activity</h3>
-                {(project.auditTrail || []).map((item, i) => (
-                  <div key={i} className="text-xs bg-[#0A0D14] border border-slate-800/80 rounded-xl px-3.5 py-2.5 flex justify-between gap-3">
+                {filteredLogs.map((item, i) => (
+                  <div
+                    key={i}
+                    className="text-xs bg-[#0A0D14] border border-slate-800/80 rounded-xl px-3.5 py-2.5 flex justify-between gap-3"
+                  >
                     <span className="text-slate-200">
                       <strong className="text-emerald-300">{formatLogLabel(item.action)}:</strong> {item.details}
                     </span>
@@ -324,11 +260,11 @@ export default function ContractPage() {
               </div>
             </div>
 
-            {/* Receipts */}
+            {/* Agreements */}
             <div className="bg-[#111622] border border-slate-800 rounded-3xl p-6 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-black text-white inline-flex items-center gap-2">
-                  <Receipt className="h-4 w-4 text-emerald-400" /> Receipts
+                  <Receipt className="h-4 w-4 text-emerald-400" /> Project Records
                 </h3>
                 {projectReceipts.length > 0 && (
                   <button
@@ -336,25 +272,32 @@ export default function ContractPage() {
                     onClick={() => setSelectedReceipt(projectReceipts[0])}
                     className="text-xs text-slate-300 hover:text-white inline-flex items-center gap-1"
                   >
-                    <Printer className="h-3.5 w-3.5" /> Latest Receipt
+                    <Printer className="h-3.5 w-3.5" /> Latest Record
                   </button>
                 )}
               </div>
 
               {projectReceipts.length === 0 ? (
-                <p className="text-xs text-slate-400">No receipts yet.</p>
+                <p className="text-xs text-slate-400">No project records yet.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {projectReceipts.map((r) => (
-                    <div key={r.receiptNumber} className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4 text-xs space-y-2">
+                    <div
+                      key={r.receiptNumber}
+                      className="bg-[#0A0D14] border border-slate-800 rounded-2xl p-4 text-xs space-y-2"
+                    >
                       <div className="flex justify-between font-bold text-emerald-400">
                         <span>{r.receiptNumber}</span>
                         <span className="text-slate-400 font-normal">
                           {r.issuedAt ? new Date(r.issuedAt).toLocaleDateString() : ''}
                         </span>
                       </div>
-                      <p className="text-white font-bold">{Number(r.amountReleased).toLocaleString()} XAF</p>
-                      <p className="text-slate-400">{r.clientName} → {r.professionalName}</p>
+                      <p className="text-white font-bold">
+                        {Number(r.amountPaid ?? r.amountReleased ?? 0).toLocaleString()} XAF
+                      </p>
+                      <p className="text-slate-400">
+                        {r.clientName} → {r.professionalName}
+                      </p>
                       <div className="flex items-center justify-between pt-1">
                         <span className="text-[11px] text-emerald-300/80 inline-flex items-center gap-1">
                           <CheckCircle2 className="h-3 w-3" /> Saved for both parties
@@ -377,17 +320,6 @@ export default function ContractPage() {
       </div>
 
       <Footer />
-
-      {showFundModal && project && (
-        <EscrowPaymentModal
-          contract={project}
-          onClose={() => setShowFundModal(false)}
-          onSuccess={async () => {
-            setShowFundModal(false);
-            await loadData();
-          }}
-        />
-      )}
 
       <ReceiptModal
         receipt={selectedReceipt}
